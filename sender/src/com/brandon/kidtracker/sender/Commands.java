@@ -47,10 +47,21 @@ final class Commands {
             try {
                 String type = cmd.optString("cmd");
                 if ("lock".equals(type)) {
-                    if (canLock(c)) {
+                    // Full lock: cover the screen until a parent unlocks, then turn the screen off.
+                    new Prefs(c).setLocked(true);
+                    LockOverlay.sync(c);
+                    if (canLock(c))
                         ((DevicePolicyManager) c.getSystemService(Context.DEVICE_POLICY_SERVICE)).lockNow();
-                        did = true;
-                    }
+                    did = true;
+                } else if ("unlock".equals(type)) {
+                    new Prefs(c).setLocked(false);
+                    LockOverlay.sync(c);
+                    did = true;
+                } else if ("screen_off".equals(type)) {
+                    if (canLock(c))
+                        ((DevicePolicyManager) c.getSystemService(Context.DEVICE_POLICY_SERVICE)).lockNow();
+                } else if ("update".equals(type)) {
+                    Updater.run(c, cmd);
                 } else if ("ringer".equals(type)) {
                     setRinger(c, cmd.optString("mode", "normal"));
                     if (cmd.has("level")) setVolume(c, cmd.optInt("level"));

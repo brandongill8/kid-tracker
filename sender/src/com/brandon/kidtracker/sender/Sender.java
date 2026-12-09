@@ -66,6 +66,12 @@ final class Sender {
             j.put("vol", Commands.ringVolumePercent(c));
             j.put("lock_ok", Commands.canLock(c));
             j.put("sound_ok", Commands.canSetSound(c));
+            j.put("locked", p.locked());
+            j.put("overlay_ok", LockOverlay.canShow(c));
+            j.put("install_ok", Updater.canInstall(c));
+            j.put("app_version", Updater.installedVersion(c));
+            j.put("app_version_name", Updater.installedVersionName(c));
+            j.put("push", p.pushUrl());
             if (loc != null) {
                 j.put("lat", loc.getLatitude());
                 j.put("lon", loc.getLongitude());

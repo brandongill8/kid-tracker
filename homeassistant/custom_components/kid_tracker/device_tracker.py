@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 from homeassistant.components.device_tracker import SourceType, TrackerEntity
 
+from .const import DOMAIN
 from .entity import KidTrackerEntity, setup_platform_listener
 
 
@@ -56,6 +57,12 @@ class KidTracker(KidTrackerEntity, TrackerEntity):
         attrs["can_lock"] = d.get("lock_ok", False)
         attrs["can_set_sound"] = d.get("sound_ok", False)
         attrs["commands_waiting"] = len(d.get("pending", []))
+        attrs["locked"] = d.get("locked", False)
+        attrs["can_full_lock"] = bool(d.get("overlay_ok")) and bool(d.get("lock_ok"))
+        if "app_version_name" in d:
+            attrs["app_version"] = d["app_version_name"]
+        latest = self.hass.data[DOMAIN][self._entry_id].get("latest", {}) if self.hass else {}
+        attrs["update_available"] = bool(latest) and int(latest.get("version", 0)) > int(d.get("app_version", 0) or 0)
         if "speed" in d:
             attrs["speed_mps"] = round(d["speed"], 1)
         if "ts" in d:

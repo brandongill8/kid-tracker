@@ -10,6 +10,9 @@ STORAGE_KEY = "kid_tracker.devices"
 SIGNAL_NEW_DEVICE = "kid_tracker_new_device_{}"
 SIGNAL_UPDATE = "kid_tracker_update_{}_{}"
 
-PLATFORMS = ["device_tracker", "sensor", "select", "number", "button", "switch"]
+PLATFORMS = ["device_tracker", "sensor", "select", "number", "switch", "update"]
 
 RINGER_MODES = ["normal", "vibrate", "silent"]
+
+SIGNAL_LATEST = "kid_tracker_latest_{}"
+LATEST_FILE = "www/kid_tracker/sender.json"

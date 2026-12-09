@@ -11,8 +11,10 @@ command:
         select:
           options:
             - "lock"
+            - "unlock"
             - "ringer"
             - "volume"
+            - "update"
     mode:
       selector:
         select:
@@ -27,3 +29,5 @@ command:
           max: 100
           step: 10
           unit_of_measurement: "%"
+
+check_app_update:

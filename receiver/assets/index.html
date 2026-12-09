@@ -207,7 +207,7 @@ function update(kids) {
     card.className = 'card';
     card.innerHTML =
       `<div class="dot" style="background:${color}">${esc(k.name.charAt(0))}</div>
-       <div class="info"><div class="name">${esc(k.name)}</div>
+       <div class="info"><div class="name">${esc(k.name)}${k.locked ? ' <span style="font-size:12px;background:#c62828;color:#fff;border-radius:8px;padding:2px 7px;vertical-align:middle">LOCKED</span>' : ''}</div>
          <div class="sub">${esc(place(k.zone))} · <span class="${a.mins > 15 ? 'stale' : ''}">${a.text}</span></div></div>
        <div class="batt ${low ? 'low' : ''}">${k.charging ? '⚡' : '🔋'} ${batt}<small>battery</small></div>
        ${k.lat != null ? '<button class="go">Directions</button>' : ''}`;
@@ -216,13 +216,16 @@ function update(kids) {
       const acts = document.createElement('div');
       acts.className = 'acts';
       acts.innerHTML =
-        `<button data-c="lock" ${k.can_lock ? '' : 'disabled'}>🔒 Lock</button>
+        `<button data-c="${k.locked ? 'unlock' : 'lock'}" class="${k.locked ? 'on' : ''}" ${k.can_full_lock || k.locked ? '' : 'disabled'}>${k.locked ? '🔓 Unlock' : '🔒 Lock'}</button>
          <button data-m="normal" class="${r === 'normal' ? 'on' : ''}">🔔 Ring</button>
          <button data-m="vibrate" class="${r === 'vibrate' ? 'on' : ''}">📳 Vibrate</button>
          <button data-m="silent" class="${r === 'silent' ? 'on' : ''}" ${k.can_sound ? '' : 'disabled'}>🔕 Silent</button>`;
       acts.querySelectorAll('button').forEach(btn => btn.onclick = (ev) => {
         ev.stopPropagation();
-        if (btn.dataset.c === 'lock') { Android.command(k.id, 'lock', '', -1); }
+        if (btn.dataset.c) { Android.command(k.id, btn.dataset.c, '', -1);
+               btn.textContent = btn.dataset.c === 'lock' ? '🔓 Unlock' : '🔒 Lock';
+               btn.classList.toggle('on', btn.dataset.c === 'lock');
+               btn.dataset.c = btn.dataset.c === 'lock' ? 'unlock' : 'lock'; }
         else { Android.command(k.id, 'ringer', btn.dataset.m, -1);
                acts.querySelectorAll('[data-m]').forEach(x => x.classList.toggle('on', x === btn)); }
       });
@@ -236,9 +239,17 @@ function update(kids) {
       rng.onchange = () => { Android.command(k.id, 'volume', '', parseInt(rng.value)); };
       card.appendChild(vr);
       const notes = [];
-      if (!k.can_lock) notes.push('Remote lock not allowed on this phone yet');
+      if (!k.can_full_lock) notes.push('Full lock not allowed on this phone yet (Set up remote control)');
       if (!k.can_sound) notes.push('Silent / Do Not Disturb control not allowed yet');
       if (k.waiting) notes.push('Waiting for the phone to check in…');
+      if (k.update_available) {
+        const ub = document.createElement('div');
+        ub.className = 'acts';
+        ub.innerHTML = `<button class="on">⬆ Update app${k.app_version ? ' (has ' + esc(k.app_version) + ')' : ''}</button>`;
+        ub.querySelector('button').onclick = (ev) => { ev.stopPropagation(); Android.command(k.id, 'update', '', -1);
+          ub.querySelector('button').textContent = 'Updating…'; ub.querySelector('button').disabled = true; };
+        card.appendChild(ub);
+      }
       if (notes.length) { const n = document.createElement('div'); n.className = 'note'; n.textContent = notes.join(' · '); card.appendChild(n); }
     }
     card.onclick = () => focusKid(i);

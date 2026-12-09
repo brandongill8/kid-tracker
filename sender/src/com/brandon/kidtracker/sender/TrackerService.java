@@ -45,9 +45,11 @@ public class TrackerService extends Service implements LocationListener {
     private int lastSentBatt = -100;
     private boolean lastSentCharging;
     private boolean running;
+    private PushListener push;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable poller = new Runnable() {
         @Override public void run() {
+            LockOverlay.sync(TrackerService.this);
             if (SystemClock.elapsedRealtime() - lastSendAt >= POLL_MS - 5_000) poll();
             handler.postDelayed(this, POLL_MS);
         }
@@ -69,6 +71,14 @@ public class TrackerService extends Service implements LocationListener {
     static void start(Context c) {
         Intent i = new Intent(c, TrackerService.class);
         if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i);
+    }
+
+    /** Check in with Home Assistant right now (e.g. after an on-phone PIN unlock). */
+    static void pokeNow(Context c) {
+        final Context ctx = c.getApplicationContext();
+        new Thread(new Runnable() {
+            @Override public void run() { Sender.send(ctx, null, true); }
+        }).start();
     }
 
     static void stop(Context c) {
@@ -98,12 +108,17 @@ public class TrackerService extends Service implements LocationListener {
             stopSelf();
             return START_NOT_STICKY;
         }
+        LockOverlay.sync(this);
         if (!running) {   // heartbeat re-sends start(); only set up once
             running = true;
             startLocation();
             registerReceiver(batteryRx, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
             registerReceiver(ringerRx, new IntentFilter(AudioManager.RINGER_MODE_CHANGED_ACTION));
             handler.postDelayed(poller, POLL_MS);
+            push = new PushListener(this);
+            Thread t = new Thread(push, "push");
+            t.setDaemon(true);
+            t.start();
             scheduleHeartbeat(this);
             push(true);
         }
@@ -217,6 +232,7 @@ public class TrackerService extends Service implements LocationListener {
         try { unregisterReceiver(batteryRx); } catch (Exception ignored) { }
         try { unregisterReceiver(ringerRx); } catch (Exception ignored) { }
         handler.removeCallbacks(poller);
+        if (push != null) push.shutdown();
         net.shutdown();
         super.onDestroy();
     }

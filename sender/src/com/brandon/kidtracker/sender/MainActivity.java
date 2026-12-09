@@ -80,12 +80,13 @@ public class MainActivity extends Activity {
         col.addView(testBtn);
 
         Button remoteBtn = new Button(this);
-        remoteBtn.setText("Set up remote lock & sound");
+        remoteBtn.setText("Set up remote control");
         remoteBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                askedAdmin = false; askedDnd = false;
-                if (Commands.canLock(MainActivity.this) && Commands.canSetSound(MainActivity.this)) {
-                    toast("Remote lock and sound control are already allowed.");
+                askedAdmin = false; askedDnd = false; askedOverlay = false; askedInstall = false;
+                if (Commands.canLock(MainActivity.this) && Commands.canSetSound(MainActivity.this)
+                        && LockOverlay.canShow(MainActivity.this) && Updater.canInstall(MainActivity.this)) {
+                    toast("Everything for remote control is already allowed.");
                     return;
                 }
                 if (prefs.enabled()) setupRemoteOnly = true;
@@ -126,6 +127,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        LockOverlay.sync(this);
         ui.post(refresher);
         // Coming back from the "Allow all the time" settings page: continue setup.
         if (pendingSetup) { pendingSetup = false; continueSetup(); }
@@ -147,8 +149,10 @@ public class MainActivity extends Activity {
         String perms = "";
         if (!hasFine()) perms += "\n⚠ Location permission needed";
         else if (Build.VERSION.SDK_INT >= 29 && !hasBg()) perms += "\n⚠ Location must be set to \"Allow all the time\"";
-        perms += "\n" + (Commands.canLock(this) ? "✓" : "✗") + " Remote lock"
-                + "   " + (Commands.canSetSound(this) ? "✓" : "✗") + " Remote ring/silent";
+        perms += "\n" + (Commands.canLock(this) && LockOverlay.canShow(this) ? "✓" : "✗") + " Remote lock"
+                + "   " + (Commands.canSetSound(this) ? "✓" : "✗") + " Ring/silent"
+                + "   " + (Updater.canInstall(this) ? "✓" : "✗") + " Updates"
+                + "\nVersion " + Updater.installedVersionName(this);
         status.setText((on ? "● Sharing is ON\n" : "○ Sharing is OFF\n") + prefs.lastStatus() + perms);
         status.setTextColor(on ? Color.rgb(0, 130, 60) : Color.DKGRAY);
     }
@@ -246,6 +250,20 @@ public class MainActivity extends Activity {
                     .setCancelable(false).show();
             return;
         }
+        if (!LockOverlay.canShow(this) && !askedOverlay) {
+            askedOverlay = true;
+            explainThenOpen("Allow full lock",
+                    "On the next screen, turn on \"Allow display over other apps\" (Appear on top) for Kid Tracker.\n\nThis lets your parent lock the whole phone.",
+                    new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
+            return;
+        }
+        if (!Updater.canInstall(this) && !askedInstall) {
+            askedInstall = true;
+            explainThenOpen("Allow app updates",
+                    "On the next screen, turn on \"Allow from this source\" for Kid Tracker.\n\nThis lets your parent update the app without needing the phone.",
+                    new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+            return;
+        }
         if (setupRemoteOnly) { setupRemoteOnly = false; refresh(); return; }
         prefs.setEnabled(true);
         prefs.setStatus("Starting…");
@@ -253,7 +271,22 @@ public class MainActivity extends Activity {
         refresh();
     }
 
-    private boolean askedNotif, askedBattery, askedAdmin, askedDnd, setupRemoteOnly;
+    private boolean askedNotif, askedBattery, askedAdmin, askedDnd, askedOverlay, askedInstall, setupRemoteOnly;
+
+    /** Explain a settings toggle, open its screen, and continue setup when the user comes back. */
+    private void explainThenOpen(String title, String msg, final Intent target) {
+        new AlertDialog.Builder(this).setTitle(title).setMessage(msg)
+                .setPositiveButton("OK", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        pendingSetup = true;
+                        try { startActivity(target); } catch (Exception e) { pendingSetup = false; continueSetup(); }
+                    }
+                })
+                .setNegativeButton("Skip", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) { continueSetup(); }
+                })
+                .setCancelable(false).show();
+    }
 
     @Override public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
         boolean granted = res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED;

@@ -33,6 +33,19 @@ final class Prefs {
                 .putString("pin", pin.trim()).apply();
     }
 
+    boolean locked() { return sp.getBoolean("locked", false); }
+    void setLocked(boolean on) { sp.edit().putBoolean("locked", on).commit(); }
+
+    /** Private ntfy topic this phone listens on for "check in now" pings. */
+    String pushUrl() {
+        String t = sp.getString("push_topic", null);
+        if (t == null) {
+            t = "kt-" + UUID.randomUUID().toString().replace("-", "");
+            sp.edit().putString("push_topic", t).apply();
+        }
+        return sp.getString("push_server", "https://ntfy.sh") + "/" + t;
+    }
+
     void setEnabled(boolean on) { sp.edit().putBoolean("enabled", on).apply(); }
     void setStatus(String s) { sp.edit().putString("status", s).apply(); }
 }

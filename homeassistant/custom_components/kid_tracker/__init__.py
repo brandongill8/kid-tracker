@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+from datetime import timedelta
+import json
 import logging
 import time
 
@@ -13,7 +16,9 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ServiceValidationError
 import homeassistant.helpers.config_validation as cv
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 from homeassistant.helpers.storage import Store
 
@@ -21,8 +26,10 @@ from .const import (
     CONF_CLOUDHOOK_URL,
     CONF_WEBHOOK_ID,
     DOMAIN,
+    LATEST_FILE,
     PLATFORMS,
     RINGER_MODES,
+    SIGNAL_LATEST,
     SIGNAL_NEW_DEVICE,
     SIGNAL_UPDATE,
     STORAGE_KEY,
@@ -32,12 +39,15 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 # Fields where a change on a background check-in is worth writing a new state.
-_WATCHED = ("batt", "charging", "ringer", "vol", "lock_ok", "sound_ok")
+_WATCHED = (
+    "batt", "charging", "ringer", "vol", "lock_ok", "sound_ok",
+    "locked", "overlay_ok", "install_ok", "app_version",
+)
 
 COMMAND_SCHEMA = vol.Schema(
     {
         vol.Required("kid"): cv.string,
-        vol.Required("command"): vol.In(["lock", "ringer", "volume"]),
+        vol.Required("command"): vol.In(["lock", "unlock", "ringer", "volume", "update"]),
         vol.Optional("mode"): vol.In(RINGER_MODES),
         vol.Optional("level"): vol.All(vol.Coerce(int), vol.Range(min=0, max=100)),
     }
@@ -70,12 +80,63 @@ def _clean(data: dict) -> dict | None:
                 out[key] = max(0, min(100, int(data[key])))
             except (TypeError, ValueError):
                 pass
-    for key in ("charging", "lock_ok", "sound_ok"):
+    for key in ("charging", "lock_ok", "sound_ok", "locked", "overlay_ok", "install_ok"):
         if data.get(key) is not None:
             out[key] = bool(data[key])
     if data.get("ringer") in RINGER_MODES:
         out["ringer"] = data["ringer"]
+    try:
+        if data.get("app_version") is not None:
+            out["app_version"] = int(data["app_version"])
+    except (TypeError, ValueError):
+        pass
+    if data.get("app_version_name") is not None:
+        out["app_version_name"] = str(data["app_version_name"])[:20]
+    push = data.get("push")
+    if isinstance(push, str) and push.startswith(("https://", "http://")) and len(push) < 200:
+        out["push"] = push
     return out
+
+
+async def _ping(hass: HomeAssistant, url: str) -> None:
+    """Nudge the phone to check in now (the ping carries no command)."""
+    try:
+        session = async_get_clientsession(hass)
+        async with asyncio.timeout(10):
+            await session.post(url, data="check-in", headers={"Title": "Kid Tracker"})
+    except Exception:  # noqa: BLE001 - phone still picks it up on its next minute check-in
+        _LOGGER.debug("Push ping to %s failed", url, exc_info=True)
+
+
+def build_update_command(hass: HomeAssistant, latest: dict) -> dict | None:
+    """Command telling a phone to download and install the newest app from /local."""
+    if not latest:
+        return None
+    try:
+        base = get_url(hass, allow_internal=False, prefer_external=True, allow_cloud=True)
+    except NoURLAvailableError:
+        try:
+            base = get_url(hass)
+        except NoURLAvailableError:
+            return None
+    return {
+        "cmd": "update",
+        "url": f"{base}/local/kid_tracker/{latest['file']}",
+        "sha256": latest.get("sha256", ""),
+        "version": latest["version"],
+        "version_name": latest.get("version_name", str(latest["version"])),
+    }
+
+
+def _read_latest(path: str) -> dict:
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+        if int(d.get("version", 0)) > 0 and d.get("file"):
+            return d
+    except (OSError, ValueError, TypeError):
+        pass
+    return {}
 
 
 @callback
@@ -83,11 +144,14 @@ def async_queue_command(hass: HomeAssistant, entry_id: str, dev_id: str, cmd: di
     """Queue a command for a phone; it's handed over on the phone's next check-in."""
     runtime = hass.data[DOMAIN][entry_id]
     dev = runtime["devices"][dev_id]
-    pending = [c for c in dev.get("pending", []) if c["cmd"] != cmd["cmd"]]
+    same = {"lock", "unlock"} if cmd["cmd"] in ("lock", "unlock") else {cmd["cmd"]}
+    pending = [c for c in dev.get("pending", []) if c["cmd"] not in same]
     pending.append(cmd)
     dev["pending"] = pending
     runtime["store"].async_delay_save(lambda: runtime["devices"], 2)
     async_dispatcher_send(hass, SIGNAL_UPDATE.format(entry_id, dev_id))
+    if dev.get("push"):
+        hass.async_create_background_task(_ping(hass, dev["push"]), "kid_tracker_ping")
 
 
 def _in_home_zone(hass: HomeAssistant, lat: float, lon: float, acc: float) -> bool:
@@ -102,8 +166,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     store = Store(hass, STORAGE_VERSION, STORAGE_KEY)
     devices: dict = (await store.async_load()) or {}
 
-    runtime = {"devices": devices, "store": store}
+    runtime = {"devices": devices, "store": store, "latest": {}}
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = runtime
+
+    latest_path = hass.config.path(LATEST_FILE)
+
+    async def refresh_latest(_now=None) -> None:
+        latest = await hass.async_add_executor_job(_read_latest, latest_path)
+        if latest != runtime["latest"]:
+            runtime["latest"] = latest
+            async_dispatcher_send(hass, SIGNAL_LATEST.format(entry.entry_id))
+
+    await refresh_latest()
+    entry.async_on_unload(async_track_time_interval(hass, refresh_latest, timedelta(minutes=5)))
+
+    async def handle_check_update(call: ServiceCall) -> None:
+        await refresh_latest()
+
+    hass.services.async_register(DOMAIN, "check_app_update", handle_check_update)
 
     webhook_id = entry.data[CONF_WEBHOOK_ID]
 
@@ -164,8 +244,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if dev_id is None:
             raise ServiceValidationError(f"No Kid Tracker phone called '{call.data['kid']}'")
         c = call.data["command"]
-        if c == "lock":
-            cmd = {"cmd": "lock"}
+        if c in ("lock", "unlock"):
+            cmd = {"cmd": c}
+        elif c == "update":
+            cmd = build_update_command(hass, runtime["latest"])
+            if cmd is None:
+                raise ServiceValidationError("No app update has been published to Home Assistant")
         elif c == "ringer":
             if "mode" not in call.data:
                 raise ServiceValidationError("ringer needs a mode: normal, vibrate or silent")
@@ -225,6 +309,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
     webhook.async_unregister(hass, entry.data[CONF_WEBHOOK_ID])
     hass.services.async_remove(DOMAIN, "command")
+    hass.services.async_remove(DOMAIN, "check_app_update")
     runtime = hass.data[DOMAIN].get(entry.entry_id)
     if runtime:
         await runtime["store"].async_save(runtime["devices"])

@@ -13,7 +13,7 @@
   "services": {
     "command": {
       "name": "Send command to phone",
-      "description": "Lock the screen or change ringer mode / ring volume on a Kid Tracker phone. It's delivered on the phone's next check-in (usually within a minute).",
+      "description": "Lock or unlock the phone, change ringer mode / ring volume, or install the newest app. Delivered within seconds.",
       "fields": {
         "kid": {
           "name": "Kid",
@@ -21,7 +21,7 @@
         },
         "command": {
           "name": "Command",
-          "description": "lock, ringer or volume."
+          "description": "lock, unlock, ringer, volume or update."
         },
         "mode": {
           "name": "Ringer mode",
@@ -32,6 +32,10 @@
           "description": "Ring volume 0-100 %. For volume, or optional with ringer."
         }
       }
+    },
+    "check_app_update": {
+      "name": "Check for app update",
+      "description": "Re-read www/kid_tracker/sender.json to see if a new Kid Tracker app was published."
     }
   }
 }

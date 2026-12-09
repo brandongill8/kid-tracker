@@ -123,6 +123,10 @@ public class MainActivity extends Activity {
                         k.put("can_lock", a.optBoolean("can_lock", false));
                         k.put("can_sound", a.optBoolean("can_set_sound", false));
                         k.put("waiting", a.optInt("commands_waiting", 0));
+                        k.put("locked", a.optBoolean("locked", false));
+                        k.put("can_full_lock", a.optBoolean("can_full_lock", false));
+                        k.put("update_available", a.optBoolean("update_available", false));
+                        k.put("app_version", a.optString("app_version", ""));
                         kids.put(k);
                     }
                     js("update(" + kids.toString() + ")");
@@ -234,7 +238,7 @@ public class MainActivity extends Activity {
                         c.setRequestProperty("Content-Type", "application/json");
                         c.getOutputStream().write(b);
                         int code = c.getResponseCode();
-                        js(code == 200 ? "toast('Sent. The phone picks it up within about a minute.')"
+                        js(code == 200 ? "toast('Sent to the phone.')"
                                 : code == 400 ? "toast('Home Assistant needs the Kid Tracker integration update.')"
                                 : "toast('Home Assistant answered " + code + "')");
                     } catch (Exception e) {

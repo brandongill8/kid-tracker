@@ -4,12 +4,52 @@ from __future__ import annotations
 
 from homeassistant.components.switch import SwitchEntity
 
+from . import async_queue_command
 from .const import DOMAIN
 from .entity import KidTrackerEntity, setup_platform_listener
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    setup_platform_listener(hass, entry, async_add_entities, lambda e, devs, d: [RingAtHome(e, devs, d)])
+    setup_platform_listener(
+        hass,
+        entry,
+        async_add_entities,
+        lambda e, devs, d: [DeviceLock(e, devs, d), RingAtHome(e, devs, d)],
+    )
+
+
+class DeviceLock(KidTrackerEntity, SwitchEntity):
+    """On = the whole phone is covered by the parent lock screen until turned off."""
+
+    _attr_name = "Phone lock"
+
+    def __init__(self, entry_id, devices, dev_id):
+        super().__init__(entry_id, devices, dev_id)
+        self._attr_unique_id = f"{dev_id}_device_lock"
+
+    @property
+    def icon(self):
+        return "mdi:cellphone-lock" if self.is_on else "mdi:cellphone"
+
+    @property
+    def is_on(self) -> bool:
+        for c in self._data.get("pending", []):
+            if c["cmd"] in ("lock", "unlock"):
+                return c["cmd"] == "lock"
+        return bool(self._data.get("locked", False))
+
+    @property
+    def extra_state_attributes(self):
+        return {
+            "can_full_lock": bool(self._data.get("overlay_ok")) and bool(self._data.get("lock_ok")),
+            "waiting_for_phone": any(c["cmd"] in ("lock", "unlock") for c in self._data.get("pending", [])),
+        }
+
+    async def async_turn_on(self, **kwargs) -> None:
+        async_queue_command(self.hass, self._entry_id, self._dev_id, {"cmd": "lock"})
+
+    async def async_turn_off(self, **kwargs) -> None:
+        async_queue_command(self.hass, self._entry_id, self._dev_id, {"cmd": "unlock"})
 
 
 class RingAtHome(KidTrackerEntity, SwitchEntity):
