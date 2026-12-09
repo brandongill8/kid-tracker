@@ -1,0 +1,29 @@
+command:
+  fields:
+    kid:
+      required: true
+      example: "Gavin"
+      selector:
+        text:
+    command:
+      required: true
+      selector:
+        select:
+          options:
+            - "lock"
+            - "ringer"
+            - "volume"
+    mode:
+      selector:
+        select:
+          options:
+            - "normal"
+            - "vibrate"
+            - "silent"
+    level:
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 10
+          unit_of_measurement: "%"

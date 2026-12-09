@@ -1,0 +1,37 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Kid Tracker",
+        "description": "Creates a private webhook for the Kid Tracker app on your kids' phones. After you click Submit, the webhook address appears under Notifications."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Kid Tracker is already set up."
+    }
+  },
+  "services": {
+    "command": {
+      "name": "Send command to phone",
+      "description": "Lock the screen or change ringer mode / ring volume on a Kid Tracker phone. It's delivered on the phone's next check-in (usually within a minute).",
+      "fields": {
+        "kid": {
+          "name": "Kid",
+          "description": "Name shown in the Kid Tracker app (e.g. Gavin)."
+        },
+        "command": {
+          "name": "Command",
+          "description": "lock, ringer or volume."
+        },
+        "mode": {
+          "name": "Ringer mode",
+          "description": "For ringer: normal, vibrate or silent."
+        },
+        "level": {
+          "name": "Volume",
+          "description": "Ring volume 0-100 %. For volume, or optional with ringer."
+        }
+      }
+    }
+  }
+}

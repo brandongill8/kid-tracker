@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<link rel="stylesheet" href="leaflet.css">
+<script src="leaflet.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; background: #f3f5f7; }
+  #map { position: absolute; top: 0; left: 0; right: 0; height: 58%; }
+  #panel { position: absolute; top: 58%; left: 0; right: 0; bottom: 0; overflow-y: auto;
+           padding: 12px 12px 24px; border-radius: 18px 18px 0 0; background: #f3f5f7;
+           box-shadow: 0 -4px 16px rgba(0,0,0,.12); margin-top: -16px; z-index: 500; }
+  #bar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  #bar h1 { font-size: 20px; margin: 0; flex: 1; }
+  #bar button { border: 0; background: #fff; border-radius: 50%; width: 40px; height: 40px;
+                font-size: 20px; box-shadow: 0 1px 3px rgba(0,0,0,.15); }
+  #err { display: none; background: #fff3cd; color: #6b4e00; padding: 10px 12px; border-radius: 10px;
+         margin-bottom: 10px; font-size: 14px; }
+  .card { background: #fff; border-radius: 14px; padding: 12px 14px; margin-bottom: 10px;
+          display: flex; align-items: center; gap: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .dot { width: 42px; height: 42px; border-radius: 50%; color: #fff; font-weight: 700; font-size: 18px;
+         display: flex; align-items: center; justify-content: center; flex: none; }
+  .info { flex: 1; min-width: 0; }
+  .name { font-weight: 600; font-size: 17px; }
+  .sub { font-size: 13px; color: #555; margin-top: 2px; }
+  .stale { color: #c62828; font-weight: 600; }
+  .batt { text-align: right; font-size: 15px; font-weight: 600; flex: none; }
+  .batt small { display: block; font-weight: 400; color: #777; font-size: 11px; }
+  .low { color: #c62828; }
+  .go { border: 0; background: #1976d2; color: #fff; border-radius: 10px; padding: 8px 10px;
+        font-size: 13px; flex: none; }
+  .pin { border-radius: 50%; color: #fff; font-weight: 700; display: flex; align-items: center;
+         justify-content: center; border: 3px solid #fff; box-shadow: 0 2px 6px rgba(0,0,0,.4); }
+  #empty { color: #666; font-size: 14px; padding: 8px 2px; }
+  .card { flex-wrap: wrap; }
+  .acts { flex-basis: 100%; display: flex; gap: 6px; align-items: center; margin-top: 10px;
+          padding-top: 10px; border-top: 1px solid #eee; }
+  .acts button { border: 0; border-radius: 9px; padding: 8px 0; font-size: 13px; flex: 1;
+                 background: #eef1f5; color: #222; }
+  .acts button.on { background: #1976d2; color: #fff; }
+  .acts button:disabled { opacity: .4; }
+  .volrow { flex-basis: 100%; display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; color: #555; }
+  .volrow input { flex: 1; }
+  .note { flex-basis: 100%; font-size: 12px; color: #8a6d00; margin-top: 6px; }
+  #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #323232; color: #fff;
+           padding: 10px 16px; border-radius: 20px; font-size: 14px; opacity: 0; transition: opacity .3s;
+           z-index: 1000; pointer-events: none; max-width: 90%; text-align: center; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="toast"></div>
+<div id="panel">
+  <div id="bar">
+    <h1>Kids</h1>
+    <button onclick="Android.refresh()" aria-label="Refresh">↻</button>
+    <button onclick="Android.openSettings()" aria-label="Settings">⚙</button>
+  </div>
+  <div id="err"></div>
+  <div id="list"><div id="empty">Waiting for Home Assistant…</div></div>
+</div>
+<script>
+const COLORS = ['#ef6c00', '#00897b', '#8e24aa', '#1e88e5', '#d81b60'];
+let kidsCache = [], firstFit = true, mapKind = null;
+let lmap = null, lmarkers = {}, lcircles = {};          // Leaflet
+let gmap = null, gmarkers = {}, gcircles = {}, ginfo = null; // Google
+
+// Called from the app with the saved Google Maps API key ('' = use the built-in map).
+function setMapKey(key) {
+  if (mapKind) return;
+  if (key) {
+    mapKind = 'google';
+    window.__gmapsFailed = false;
+    window.gm_authFailure = () => { keyError = 'Google rejected the Maps API key. Check it in ⚙ settings.'; setError('Google rejected the Maps API key. Check it in ⚙ settings.'); };
+    const sc = document.createElement('script');
+    sc.src = 'https://maps.googleapis.com/maps/api/js?key=' + encodeURIComponent(key) + '&callback=initGoogle&loading=async';
+    sc.async = true;
+    sc.onerror = () => setError("Couldn't load Google Maps.");
+    document.head.appendChild(sc);
+  } else {
+    mapKind = 'leaflet';
+    lmap = L.map('map', { zoomControl: false }).setView([45.2, -93.4], 11);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(lmap);
+    if (kidsCache.length) drawMap(kidsCache);
+  }
+}
+
+function initGoogle() {
+  gmap = new google.maps.Map(document.getElementById('map'), {
+    center: { lat: 45.2, lng: -93.4 }, zoom: 11,
+    disableDefaultUI: true, zoomControl: true, mapTypeControl: true,
+    mapTypeControlOptions: { position: google.maps.ControlPosition.TOP_LEFT },
+    gestureHandling: 'greedy', clickableIcons: false
+  });
+  ginfo = new google.maps.InfoWindow();
+  if (kidsCache.length) drawMap(kidsCache);
+}
+
+function popupHtml(k, a, batt) {
+  return `<b>${esc(k.name)}</b><br>${batt} battery${k.charging ? ' (charging)' : ''}<br>${a.text}`;
+}
+
+function drawMap(kids) {
+  const pts = [];
+  kids.forEach((k, i) => {
+    if (k.lat == null) return;
+    const color = COLORS[i % COLORS.length];
+    const a = ago(k.last_seen), batt = k.battery != null ? k.battery + '%' : '–';
+    const r = Math.min(k.acc || 0, 500);
+    pts.push([k.lat, k.lon]);
+    if (gmap) {
+      const pos = { lat: k.lat, lng: k.lon };
+      const icon = { path: google.maps.SymbolPath.CIRCLE, scale: 16, fillColor: color, fillOpacity: 1,
+                     strokeColor: '#fff', strokeWeight: 3 };
+      const label = { text: k.name.charAt(0), color: '#fff', fontWeight: '700', fontSize: '15px' };
+      let m = gmarkers[k.entity];
+      if (!m) {
+        m = gmarkers[k.entity] = new google.maps.Marker({ map: gmap, position: pos, icon, label, title: k.name });
+        m.addListener('click', () => { ginfo.setContent(m.__html); ginfo.open({ map: gmap, anchor: m }); });
+      } else { m.setPosition(pos); m.setIcon(icon); m.setLabel(label); }
+      m.__html = popupHtml(k, a, batt);
+      if (gcircles[k.entity]) { gcircles[k.entity].setCenter(pos); gcircles[k.entity].setRadius(r); }
+      else gcircles[k.entity] = new google.maps.Circle({ map: gmap, center: pos, radius: r, strokeColor: color,
+             strokeWeight: 1, fillColor: color, fillOpacity: 0.12, clickable: false });
+    } else if (lmap) {
+      const ll = [k.lat, k.lon];
+      const icon = L.divIcon({ className: '', iconSize: [36, 36], iconAnchor: [18, 18],
+        html: `<div class="pin" style="width:36px;height:36px;background:${color}">${esc(k.name.charAt(0))}</div>` });
+      if (lmarkers[k.entity]) lmarkers[k.entity].setLatLng(ll).setIcon(icon).setPopupContent(popupHtml(k, a, batt));
+      else lmarkers[k.entity] = L.marker(ll, { icon }).addTo(lmap).bindPopup(popupHtml(k, a, batt));
+      if (lcircles[k.entity]) lcircles[k.entity].setLatLng(ll).setRadius(r);
+      else lcircles[k.entity] = L.circle(ll, { radius: r, color, weight: 1, fillOpacity: 0.12 }).addTo(lmap);
+    }
+  });
+  if ((gmap || lmap) && firstFit && pts.length) {
+    firstFit = false;
+    if (gmap) {
+      if (pts.length === 1) { gmap.setCenter({ lat: pts[0][0], lng: pts[0][1] }); gmap.setZoom(15); }
+      else { const b = new google.maps.LatLngBounds(); pts.forEach(p => b.extend({ lat: p[0], lng: p[1] }));
+             gmap.fitBounds(b, 60); }
+    } else {
+      if (pts.length === 1) lmap.setView(pts[0], 15); else lmap.fitBounds(pts, { padding: [50, 50], maxZoom: 15 });
+    }
+  }
+}
+
+function ago(iso) {
+  const t = Date.parse(iso);
+  if (isNaN(t)) return { text: 'unknown', mins: 9999 };
+  const m = Math.max(0, Math.round((Date.now() - t) / 60000));
+  if (m < 1) return { text: 'just now', mins: m };
+  if (m < 60) return { text: m + ' min ago', mins: m };
+  const h = Math.floor(m / 60);
+  if (h < 24) return { text: h + ' hr ago', mins: m };
+  return { text: Math.floor(h / 24) + ' days ago', mins: m };
+}
+
+function place(zone) {
+  if (!zone || zone === 'unknown' || zone === 'unavailable') return 'Location unknown';
+  if (zone === 'not_home') return 'Away';
+  if (zone === 'home') return 'Home';
+  return zone.charAt(0).toUpperCase() + zone.slice(1);
+}
+
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+let toastTimer = null;
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.style.opacity = 1;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.style.opacity = 0, 3000);
+}
+
+let keyError = '';
+function setError(msg) {
+  msg = msg || keyError;
+  const e = document.getElementById('err');
+  e.textContent = msg; e.style.display = msg ? 'block' : 'none';
+}
+
+function focusKid(i) {
+  const k = kidsCache[i];
+  if (!k || k.lat == null) return;
+  if (gmap) { gmap.panTo({ lat: k.lat, lng: k.lon }); gmap.setZoom(16); }
+  else if (lmap) lmap.flyTo([k.lat, k.lon], 16, { duration: 0.8 });
+}
+
+let busyUntil = 0;  // don't redraw the cards while a slider is being dragged
+function update(kids) {
+  setError('');
+  kidsCache = kids;
+  if (Date.now() < busyUntil) { drawMap(kids); return; }
+  const list = document.getElementById('list');
+  if (!kids.length) {
+    list.innerHTML = '<div id="empty">No phones have checked in yet. Start sharing in the Kid Tracker app on each child\'s phone.</div>';
+    return;
+  }
+  list.innerHTML = '';
+  kids.forEach((k, i) => {
+    const color = COLORS[i % COLORS.length];
+    const a = ago(k.last_seen);
+    const batt = k.battery != null ? k.battery + '%' : '–';
+    const low = k.battery != null && k.battery <= 15 && !k.charging;
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML =
+      `<div class="dot" style="background:${color}">${esc(k.name.charAt(0))}</div>
+       <div class="info"><div class="name">${esc(k.name)}</div>
+         <div class="sub">${esc(place(k.zone))} · <span class="${a.mins > 15 ? 'stale' : ''}">${a.text}</span></div></div>
+       <div class="batt ${low ? 'low' : ''}">${k.charging ? '⚡' : '🔋'} ${batt}<small>battery</small></div>
+       ${k.lat != null ? '<button class="go">Directions</button>' : ''}`;
+    if (k.id) {
+      const r = k.ringer;
+      const acts = document.createElement('div');
+      acts.className = 'acts';
+      acts.innerHTML =
+        `<button data-c="lock" ${k.can_lock ? '' : 'disabled'}>🔒 Lock</button>
+         <button data-m="normal" class="${r === 'normal' ? 'on' : ''}">🔔 Ring</button>
+         <button data-m="vibrate" class="${r === 'vibrate' ? 'on' : ''}">📳 Vibrate</button>
+         <button data-m="silent" class="${r === 'silent' ? 'on' : ''}" ${k.can_sound ? '' : 'disabled'}>🔕 Silent</button>`;
+      acts.querySelectorAll('button').forEach(btn => btn.onclick = (ev) => {
+        ev.stopPropagation();
+        if (btn.dataset.c === 'lock') { Android.command(k.id, 'lock', '', -1); }
+        else { Android.command(k.id, 'ringer', btn.dataset.m, -1);
+               acts.querySelectorAll('[data-m]').forEach(x => x.classList.toggle('on', x === btn)); }
+      });
+      card.appendChild(acts);
+      const vr = document.createElement('div');
+      vr.className = 'volrow';
+      vr.innerHTML = `<span>🔉</span><input type="range" min="0" max="100" step="10" value="${k.vol != null ? k.vol : 50}"><span class="vv">${k.vol != null ? k.vol + '%' : ''}</span>`;
+      const rng = vr.querySelector('input'), vv = vr.querySelector('.vv');
+      rng.onclick = (ev) => ev.stopPropagation();
+      rng.oninput = () => { vv.textContent = rng.value + '%'; busyUntil = Date.now() + 5000; };
+      rng.onchange = () => { Android.command(k.id, 'volume', '', parseInt(rng.value)); };
+      card.appendChild(vr);
+      const notes = [];
+      if (!k.can_lock) notes.push('Remote lock not allowed on this phone yet');
+      if (!k.can_sound) notes.push('Silent / Do Not Disturb control not allowed yet');
+      if (k.waiting) notes.push('Waiting for the phone to check in…');
+      if (notes.length) { const n = document.createElement('div'); n.className = 'note'; n.textContent = notes.join(' · '); card.appendChild(n); }
+    }
+    card.onclick = () => focusKid(i);
+    const go = card.querySelector('.go');
+    if (go) go.onclick = (ev) => { ev.stopPropagation(); Android.navigate(k.lat, k.lon, k.name); };
+    list.appendChild(card);
+
+  });
+  drawMap(kids);
+}
+</script>
+</body>
+</html>

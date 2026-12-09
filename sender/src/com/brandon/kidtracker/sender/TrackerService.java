@@ -1,0 +1,223 @@
+package com.brandon.kidtracker.sender;
+
+import android.app.AlarmManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
+import android.location.LocationRequest;
+import android.os.Build;
+import android.media.AudioManager;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.SystemClock;
+
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** Foreground service: listens for location + battery changes and forwards them to Home Assistant. */
+public class TrackerService extends Service implements LocationListener {
+    static final String CHANNEL = "tracking";
+    static final int NOTIF_ID = 1;
+
+    // Tuning: how "live" the tracking is.
+    static final long LOC_INTERVAL_MS = 60_000;      // ask for a fix about once a minute
+    static final long LOC_FASTEST_MS = 30_000;       // never faster than every 30 s
+    static final float LOC_MIN_DISTANCE_M = 15f;     // ignore jitter under 15 m
+    static final long MIN_SEND_GAP_MS = 25_000;      // rate limit uploads
+    static final long HEARTBEAT_MS = 5 * 60_000;     // check in every 5 min even when still
+    static final long POLL_MS = 60_000;              // quick check for remote commands
+
+    private final ExecutorService net = Executors.newSingleThreadExecutor();
+    private LocationManager lm;
+    private Location lastLoc;
+    private long lastSendAt;
+    private int lastSentBatt = -100;
+    private boolean lastSentCharging;
+    private boolean running;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable poller = new Runnable() {
+        @Override public void run() {
+            if (SystemClock.elapsedRealtime() - lastSendAt >= POLL_MS - 5_000) poll();
+            handler.postDelayed(this, POLL_MS);
+        }
+    };
+
+    // When the ringer changes (by hand or by a command), let Home Assistant know.
+    private final BroadcastReceiver ringerRx = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) { poll(); }
+    };
+
+    private final BroadcastReceiver batteryRx = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            int b = Sender.batteryLevel(c);
+            boolean ch = Sender.charging(c);
+            if (Math.abs(b - lastSentBatt) >= 5 || ch != lastSentCharging) push(true);
+        }
+    };
+
+    static void start(Context c) {
+        Intent i = new Intent(c, TrackerService.class);
+        if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i);
+    }
+
+    static void stop(Context c) {
+        c.stopService(new Intent(c, TrackerService.class));
+        cancelHeartbeat(c);
+    }
+
+    @Override public IBinder onBind(Intent intent) { return null; }
+
+    @Override public void onCreate() {
+        super.onCreate();
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        NotificationChannel ch = new NotificationChannel(CHANNEL, "Location sharing", NotificationManager.IMPORTANCE_LOW);
+        ch.setShowBadge(false);
+        nm.createNotificationChannel(ch);
+        lm = (LocationManager) getSystemService(LOCATION_SERVICE);
+    }
+
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        Prefs p = new Prefs(this);
+        if (!p.enabled()) { stopSelf(); return START_NOT_STICKY; }
+        try {
+            startForeground(NOTIF_ID, buildNotification());
+        } catch (Exception e) {
+            // Missing location permission, or Android refused a background start.
+            p.setStatus("Couldn't start: " + e.getClass().getSimpleName() + ". Open the app.");
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (!running) {   // heartbeat re-sends start(); only set up once
+            running = true;
+            startLocation();
+            registerReceiver(batteryRx, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            registerReceiver(ringerRx, new IntentFilter(AudioManager.RINGER_MODE_CHANGED_ACTION));
+            handler.postDelayed(poller, POLL_MS);
+            scheduleHeartbeat(this);
+            push(true);
+        }
+        return START_STICKY;
+    }
+
+    private Notification buildNotification() {
+        Intent open = new Intent(this, MainActivity.class);
+        PendingIntent pi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Builder(this, CHANNEL)
+                .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+                .setContentTitle("Sharing location with family")
+                .setContentText("Location and battery go to Home Assistant")
+                .setContentIntent(pi)
+                .setOngoing(true)
+                .build();
+    }
+
+    @SuppressWarnings("MissingPermission")
+    private void startLocation() {
+        try {
+            lm.removeUpdates(this);
+            if (Build.VERSION.SDK_INT >= 31 && lm.hasProvider(LocationManager.FUSED_PROVIDER)) {
+                LocationRequest req = new LocationRequest.Builder(LOC_INTERVAL_MS)
+                        .setMinUpdateIntervalMillis(LOC_FASTEST_MS)
+                        .setMinUpdateDistanceMeters(LOC_MIN_DISTANCE_M)
+                        .setQuality(LocationRequest.QUALITY_HIGH_ACCURACY)
+                        .build();
+                lm.requestLocationUpdates(LocationManager.FUSED_PROVIDER, req, getMainExecutor(), this);
+            } else {
+                if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER))
+                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, LOC_INTERVAL_MS, LOC_MIN_DISTANCE_M, this, Looper.getMainLooper());
+                if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER))
+                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, LOC_INTERVAL_MS, LOC_MIN_DISTANCE_M, this, Looper.getMainLooper());
+            }
+            lastLoc = bestLastKnown(this);
+        } catch (SecurityException e) {
+            new Prefs(this).setStatus("Location permission missing. Open the app.");
+        }
+    }
+
+    @SuppressWarnings("MissingPermission")
+    static Location bestLastKnown(Context c) {
+        LocationManager lm = (LocationManager) c.getSystemService(LOCATION_SERVICE);
+        Location best = null;
+        try {
+            for (String prov : lm.getProviders(true)) {
+                Location l = lm.getLastKnownLocation(prov);
+                if (l != null && (best == null || l.getTime() > best.getTime())) best = l;
+            }
+        } catch (SecurityException ignored) { }
+        return best;
+    }
+
+    @Override public void onLocationChanged(Location loc) {
+        // Prefer a fresh, reasonably accurate fix; drop a worse one that arrives right after a good one.
+        if (lastLoc != null && loc.getTime() - lastLoc.getTime() < 10_000
+                && loc.getAccuracy() > lastLoc.getAccuracy() * 2) return;
+        lastLoc = loc;
+        push(false);
+    }
+
+    @Override public void onStatusChanged(String p, int s, Bundle b) { }
+    @Override public void onProviderEnabled(String p) { }
+    @Override public void onProviderDisabled(String p) { }
+
+    /** Upload current state. force=true skips the rate limit (battery changes, startup). */
+    private void push(boolean force) {
+        long now = SystemClock.elapsedRealtime();
+        if (!force && now - lastSendAt < MIN_SEND_GAP_MS) return;
+        lastSendAt = now;
+        final Location loc = lastLoc;
+        final Context ctx = getApplicationContext();
+        net.execute(new Runnable() {
+            @Override public void run() {
+                if (Sender.send(ctx, loc)) {
+                    lastSentBatt = Sender.batteryLevel(ctx);
+                    lastSentCharging = Sender.charging(ctx);
+                }
+            }
+        });
+    }
+
+    private void poll() {
+        lastSendAt = SystemClock.elapsedRealtime();
+        final Context ctx = getApplicationContext();
+        net.execute(new Runnable() {
+            @Override public void run() { Sender.send(ctx, null, true); }
+        });
+    }
+
+    // ---- 5-minute heartbeat via AlarmManager (keeps working in Doze) ----
+
+    static PendingIntent heartbeatIntent(Context c) {
+        return PendingIntent.getBroadcast(c, 1, new Intent(c, HeartbeatReceiver.class),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    static void scheduleHeartbeat(Context c) {
+        AlarmManager am = (AlarmManager) c.getSystemService(ALARM_SERVICE);
+        am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                SystemClock.elapsedRealtime() + HEARTBEAT_MS, heartbeatIntent(c));
+    }
+
+    static void cancelHeartbeat(Context c) {
+        ((AlarmManager) c.getSystemService(ALARM_SERVICE)).cancel(heartbeatIntent(c));
+    }
+
+    @Override public void onDestroy() {
+        try { lm.removeUpdates(this); } catch (Exception ignored) { }
+        try { unregisterReceiver(batteryRx); } catch (Exception ignored) { }
+        try { unregisterReceiver(ringerRx); } catch (Exception ignored) { }
+        handler.removeCallbacks(poller);
+        net.shutdown();
+        super.onDestroy();
+    }
+}
