@@ -63,6 +63,7 @@ public class MainActivity extends Activity {
 
             @Override public void onPageFinished(WebView v, String url) {
                 pageReady = true;
+                checkForUpdate(false);
                 v.evaluateJavascript("setMapKey(" + JSONObject.quote(sp.getString("gkey", "")) + ")", null);
                 fetch();
             }
@@ -72,7 +73,11 @@ public class MainActivity extends Activity {
         if (sp.getString("url", "").isEmpty()) showSettings();
     }
 
-    @Override protected void onResume() { super.onResume(); ui.post(poller); }
+    @Override protected void onResume() {
+        super.onResume();
+        ui.post(poller);
+        if (pageReady) checkForUpdate(false);
+    }
     @Override protected void onPause() {
         super.onPause();
         ui.removeCallbacks(poller);
@@ -174,6 +179,104 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ---------- Self-update from Home Assistant (/local/kid_tracker/receiver.json) ----------
+
+    private long installedVersion() {
+        try {
+            android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return android.os.Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+        } catch (Exception e) { return 0; }
+    }
+
+    private JSONObject pendingUpdate;
+
+    /** Looks for a newer Kids Map; installs right away unless this version was already offered. */
+    private void checkForUpdate(final boolean userAsked) {
+        final String base = sp.getString("url", "").replaceAll("/+$", "");
+        if (base.isEmpty()) return;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                HttpURLConnection c = null;
+                try {
+                    c = (HttpURLConnection) new URL(base + "/local/kid_tracker/receiver.json?t="
+                            + System.currentTimeMillis()).openConnection();
+                    c.setConnectTimeout(10000);
+                    c.setReadTimeout(15000);
+                    if (c.getResponseCode() != 200) return;
+                    BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"));
+                    StringBuilder sb = new StringBuilder();
+                    String line;
+                    while ((line = r.readLine()) != null) sb.append(line);
+                    r.close();
+                    final JSONObject j = new JSONObject(sb.toString());
+                    if (j.optLong("version", 0) <= installedVersion()) {
+                        if (userAsked) js("toast('Kids Map is up to date')");
+                        return;
+                    }
+                    pendingUpdate = j;
+                    js("showUpdate(" + JSONObject.quote(j.optString("version_name", "")) + ")");
+                    long offered = sp.getLong("offered_version", 0);
+                    if (userAsked || offered != j.optLong("version")) {
+                        sp.edit().putLong("offered_version", j.optLong("version")).apply();
+                        installUpdate();
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    if (c != null) c.disconnect();
+                }
+            }
+        }).start();
+    }
+
+    /** Download, check the SHA-256, then open Android's installer. Runs off the UI thread. */
+    private void installUpdate() {
+        final JSONObject j = pendingUpdate;
+        if (j == null) return;
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            js("toast('Allow \\'Install unknown apps\\' for Kids Map, then tap Update again')");
+            ui.post(new Runnable() { @Override public void run() {
+                startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName())));
+            }});
+            return;
+        }
+        String base = sp.getString("url", "").replaceAll("/+$", "");
+        java.io.File f = ApkProvider.apkFile(this);
+        HttpURLConnection c = null;
+        try {
+            js("toast('Downloading Kids Map " + j.optString("version_name", "") + "…')");
+            c = (HttpURLConnection) new URL(base + "/local/kid_tracker/" + j.getString("file")).openConnection();
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(60000);
+            if (c.getResponseCode() != 200) { js("toast('Update download failed')"); return; }
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            java.io.InputStream in = c.getInputStream();
+            java.io.OutputStream out = new java.io.FileOutputStream(f);
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) { out.write(buf, 0, n); md.update(buf, 0, n); }
+            out.close();
+            in.close();
+            StringBuilder hex = new StringBuilder();
+            for (byte b : md.digest()) hex.append(String.format("%02x", b));
+            String want = j.optString("sha256").toLowerCase();
+            if (!want.isEmpty() && !hex.toString().equals(want)) {
+                f.delete();
+                js("toast('Update rejected: checksum mismatch')");
+                return;
+            }
+            final Intent view = new Intent(Intent.ACTION_VIEW);
+            view.setDataAndType(Uri.parse("content://" + ApkProvider.AUTHORITY + "/update.apk"),
+                    "application/vnd.android.package-archive");
+            view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            ui.post(new Runnable() { @Override public void run() { startActivity(view); } });
+        } catch (Exception e) {
+            js("toast('Update failed: " + e.getClass().getSimpleName() + "')");
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
     private void showSettings() {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
@@ -219,6 +322,12 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface public void refresh() { fetch(); }
+
+        @JavascriptInterface public void installUpdate() {
+            new Thread(new Runnable() { @Override public void run() {
+                if (pendingUpdate == null) checkForUpdate(true); else MainActivity.this.installUpdate();
+            }}).start();
+        }
 
         /** Sends lock / ringer / volume to a phone through Home Assistant. level < 0 = not set. */
         @JavascriptInterface public void command(final String kid, final String cmd, final String mode, final int level) {

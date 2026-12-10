@@ -49,6 +49,9 @@ Each phone keeps a connection open to its own private, random [ntfy.sh](https://
 ### Full phone lock
 The lock is a full-screen cover drawn over every app (needs *Display over other apps*). It survives reboots and is removed by the switch, the Kids Map Unlock button, or the parent PIN on the phone. *Emergency call* turns the screen off so the phone's own lock screen emergency dialer can be used.
 
+### Kids Map updates
+Kids Map checks `/config/www/kid_tracker/receiver.json` (same format as `sender.json`) each time it opens, downloads a newer build, checks its SHA-256 and opens Android's installer.
+
 ### Publishing an app update
 1. Build a new sender APK with a higher `versionCode`, signed with the same keystore.
 2. Copy it to `/config/www/kid_tracker/` and update `/config/www/kid_tracker/sender.json`:

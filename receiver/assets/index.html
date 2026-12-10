@@ -19,6 +19,8 @@
                letter-spacing: 1px; color: #555; }
   #bar #live.on { background: #d32f2f; color: #fff; animation: pulse 1.4s infinite; }
   @keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(211,47,47,.6); } 50% { box-shadow: 0 0 0 8px rgba(211,47,47,0); } }
+  #upd { display: none; background: #1976d2; color: #fff; padding: 10px 12px; border-radius: 10px;
+         margin-bottom: 10px; font-size: 14px; font-weight: 600; }
   #err { display: none; background: #fff3cd; color: #6b4e00; padding: 10px 12px; border-radius: 10px;
          margin-bottom: 10px; font-size: 14px; }
   .card { background: #fff; border-radius: 14px; padding: 12px 14px; margin-bottom: 10px;
@@ -63,6 +65,7 @@
     <button onclick="Android.openSettings()" aria-label="Settings">⚙</button>
   </div>
   <div id="err"></div>
+  <div id="upd" onclick="Android.installUpdate()">⬆ Kids Map <span id="updv"></span> is ready, tap to install</div>
   <div id="list"><div id="empty">Waiting for Home Assistant…</div></div>
 </div>
 <script>
@@ -223,6 +226,11 @@ function liveOff(silent) {
   document.getElementById('live').textContent = 'LIVE';
   kidIds().forEach(id => Android.command(id, 'live', '', 0));
   if (!silent) toast('LIVE off');
+}
+
+function showUpdate(v) {
+  document.getElementById('updv').textContent = v;
+  document.getElementById('upd').style.display = 'block';
 }
 
 let busyUntil = 0;  // don't redraw the cards while a slider is being dragged
