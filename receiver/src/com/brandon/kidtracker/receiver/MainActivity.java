@@ -73,7 +73,11 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onResume() { super.onResume(); ui.post(poller); }
-    @Override protected void onPause() { super.onPause(); ui.removeCallbacks(poller); }
+    @Override protected void onPause() {
+        super.onPause();
+        ui.removeCallbacks(poller);
+        if (pageReady) web.evaluateJavascript("liveOff(true)", null);   // stop LIVE when leaving the app
+    }
 
     private void js(final String code) {
         ui.post(new Runnable() { @Override public void run() { if (pageReady) web.evaluateJavascript(code, null); } });
@@ -227,7 +231,7 @@ public class MainActivity extends Activity {
                         body.put("kid", kid);
                         body.put("command", cmd);
                         if (mode != null && !mode.isEmpty()) body.put("mode", mode);
-                        if (level >= 0) body.put("level", level);
+                        if (level >= 0) body.put("live".equals(cmd) ? "seconds" : "level", level);
                         byte[] b = body.toString().getBytes("UTF-8");
                         c = (HttpURLConnection) new URL(base + "/api/services/kid_tracker/command").openConnection();
                         c.setConnectTimeout(10000);
@@ -238,6 +242,8 @@ public class MainActivity extends Activity {
                         c.setRequestProperty("Content-Type", "application/json");
                         c.getOutputStream().write(b);
                         int code = c.getResponseCode();
+                        boolean quiet = "locate".equals(cmd) || "live".equals(cmd);
+                        if (code == 200 && quiet) return;
                         js(code == 200 ? "toast('Sent to the phone.')"
                                 : code == 400 ? "toast('Home Assistant needs the Kid Tracker integration update.')"
                                 : "toast('Home Assistant answered " + code + "')");

@@ -15,6 +15,10 @@
   #bar h1 { font-size: 20px; margin: 0; flex: 1; }
   #bar button { border: 0; background: #fff; border-radius: 50%; width: 40px; height: 40px;
                 font-size: 20px; box-shadow: 0 1px 3px rgba(0,0,0,.15); }
+  #bar #live { width: auto; border-radius: 20px; padding: 0 12px; font-size: 13px; font-weight: 700;
+               letter-spacing: 1px; color: #555; }
+  #bar #live.on { background: #d32f2f; color: #fff; animation: pulse 1.4s infinite; }
+  @keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(211,47,47,.6); } 50% { box-shadow: 0 0 0 8px rgba(211,47,47,0); } }
   #err { display: none; background: #fff3cd; color: #6b4e00; padding: 10px 12px; border-radius: 10px;
          margin-bottom: 10px; font-size: 14px; }
   .card { background: #fff; border-radius: 14px; padding: 12px 14px; margin-bottom: 10px;
@@ -54,7 +58,8 @@
 <div id="panel">
   <div id="bar">
     <h1>Kids</h1>
-    <button onclick="Android.refresh()" aria-label="Refresh">↻</button>
+    <button id="live" onclick="toggleLive()" aria-label="Live">LIVE</button>
+    <button onclick="refreshKids()" aria-label="Refresh">↻</button>
     <button onclick="Android.openSettings()" aria-label="Settings">⚙</button>
   </div>
   <div id="err"></div>
@@ -187,6 +192,39 @@ function focusKid(i) {
   else if (lmap) lmap.flyTo([k.lat, k.lon], 16, { duration: 0.8 });
 }
 
+// ---- Refresh: ask every phone for a fresh GPS fix, then reload a few times ----
+function kidIds() { return kidsCache.filter(k => k.id).map(k => k.id); }
+function refreshKids() {
+  const ids = kidIds();
+  ids.forEach(id => Android.command(id, 'locate', '', -1));
+  Android.refresh();
+  if (ids.length) toast('Getting fresh locations…');
+  [1500, 4000, 8000, 14000].forEach(ms => setTimeout(() => Android.refresh(), ms));
+}
+
+// ---- LIVE: phones send their location every few seconds while this is on ----
+let liveOn = false, livePoll = null, liveRenew = null;
+function toggleLive() { liveOn ? liveOff(false) : liveStart(); }
+function liveStart() {
+  liveOn = true;
+  document.getElementById('live').classList.add('on');
+  document.getElementById('live').textContent = '● LIVE';
+  kidIds().forEach(id => Android.command(id, 'live', '', 300));
+  livePoll = setInterval(() => Android.refresh(), 3000);
+  liveRenew = setInterval(() => kidIds().forEach(id => Android.command(id, 'live', '', 300)), 240000);
+  Android.refresh();
+  toast('LIVE: updates every few seconds');
+}
+function liveOff(silent) {
+  if (!liveOn) return;
+  liveOn = false;
+  clearInterval(livePoll); clearInterval(liveRenew);
+  document.getElementById('live').classList.remove('on');
+  document.getElementById('live').textContent = 'LIVE';
+  kidIds().forEach(id => Android.command(id, 'live', '', 0));
+  if (!silent) toast('LIVE off');
+}
+
 let busyUntil = 0;  // don't redraw the cards while a slider is being dragged
 function update(kids) {
   setError('');
@@ -259,6 +297,19 @@ function update(kids) {
 
   });
   drawMap(kids);
+  if (liveOn) follow(kids);
+}
+
+// While LIVE, keep everyone on screen as they move.
+function follow(kids) {
+  const pts = kids.filter(k => k.lat != null).map(k => [k.lat, k.lon]);
+  if (!pts.length) return;
+  if (gmap) {
+    if (pts.length === 1) gmap.panTo({ lat: pts[0][0], lng: pts[0][1] });
+    else { const b = new google.maps.LatLngBounds(); pts.forEach(p => b.extend({ lat: p[0], lng: p[1] })); gmap.fitBounds(b, 60); }
+  } else if (lmap) {
+    if (pts.length === 1) lmap.panTo(pts[0]); else lmap.fitBounds(pts, { padding: [50, 50], maxZoom: 17 });
+  }
 }
 </script>
 </body>

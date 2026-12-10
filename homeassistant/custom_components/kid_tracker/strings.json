@@ -21,7 +21,7 @@
         },
         "command": {
           "name": "Command",
-          "description": "lock, unlock, ringer, volume or update."
+          "description": "lock, unlock, ringer, volume, update, locate (fresh GPS fix now) or live (fast updates)."
         },
         "mode": {
           "name": "Ringer mode",
@@ -30,6 +30,10 @@
         "level": {
           "name": "Volume",
           "description": "Ring volume 0-100 %. For volume, or optional with ringer."
+        },
+        "seconds": {
+          "name": "Seconds",
+          "description": "For live: how long to send fast updates (0 stops). Default 300."
         }
       }
     },

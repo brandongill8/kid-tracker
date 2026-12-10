@@ -47,6 +47,12 @@ public class TrackerService extends Service implements LocationListener {
     private boolean running;
     /** True while the service is set up and running (reported to Home Assistant). */
     static volatile boolean alive;
+    private static TrackerService instance;
+    /** Live mode: fast location updates until this elapsedRealtime (0 = off). */
+    private long liveUntil;
+    private final Runnable liveEnd = new Runnable() {
+        @Override public void run() { liveUntil = 0; startLocation(); }
+    };
     private long lastScreenPoll;
     private android.net.ConnectivityManager.NetworkCallback netCb;
 
@@ -152,6 +158,7 @@ public class TrackerService extends Service implements LocationListener {
 
     @Override public void onCreate() {
         super.onCreate();
+        instance = this;
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         NotificationChannel ch = new NotificationChannel(CHANNEL, "Location sharing", NotificationManager.IMPORTANCE_LOW);
         ch.setShowBadge(false);
@@ -249,22 +256,68 @@ public class TrackerService extends Service implements LocationListener {
     private void startLocation() {
         try {
             lm.removeUpdates(this);
+            boolean live = isLive();
+            long interval = live ? 3_000 : LOC_INTERVAL_MS;
+            float minDist = live ? 0f : LOC_MIN_DISTANCE_M;
             if (Build.VERSION.SDK_INT >= 31 && lm.hasProvider(LocationManager.FUSED_PROVIDER)) {
-                LocationRequest req = new LocationRequest.Builder(LOC_INTERVAL_MS)
-                        .setMinUpdateIntervalMillis(LOC_FASTEST_MS)
-                        .setMinUpdateDistanceMeters(LOC_MIN_DISTANCE_M)
+                LocationRequest req = new LocationRequest.Builder(interval)
+                        .setMinUpdateIntervalMillis(live ? 2_000 : LOC_FASTEST_MS)
+                        .setMinUpdateDistanceMeters(minDist)
                         .setQuality(LocationRequest.QUALITY_HIGH_ACCURACY)
                         .build();
                 lm.requestLocationUpdates(LocationManager.FUSED_PROVIDER, req, getMainExecutor(), this);
             } else {
                 if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER))
-                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, LOC_INTERVAL_MS, LOC_MIN_DISTANCE_M, this, Looper.getMainLooper());
+                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, interval, minDist, this, Looper.getMainLooper());
                 if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER))
-                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, LOC_INTERVAL_MS, LOC_MIN_DISTANCE_M, this, Looper.getMainLooper());
+                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, interval, minDist, this, Looper.getMainLooper());
             }
             lastLoc = bestLastKnown(this);
         } catch (SecurityException e) {
             new Prefs(this).setStatus("Location permission missing. Open the app.");
+        }
+    }
+
+    private boolean isLive() { return liveUntil > SystemClock.elapsedRealtime(); }
+
+    /** Parent pressed LIVE: fast updates for `seconds` (0 stops). Safe from any thread. */
+    static void setLive(final int seconds) {
+        final TrackerService s = instance;
+        if (s == null) return;
+        s.handler.post(new Runnable() {
+            @Override public void run() {
+                s.handler.removeCallbacks(s.liveEnd);
+                int secs = Math.max(0, Math.min(seconds, 15 * 60));
+                s.liveUntil = secs == 0 ? 0 : SystemClock.elapsedRealtime() + secs * 1000L;
+                s.startLocation();
+                if (secs > 0) { s.handler.postDelayed(s.liveEnd, secs * 1000L); s.locate(); }
+            }
+        });
+    }
+
+    /** Parent pressed refresh: get a fresh fix now and send it. */
+    static void locateNow(Context c) {
+        TrackerService s = instance;
+        if (s == null) { Sender.send(c, bestLastKnown(c), false); return; }
+        s.handler.post(new Runnable() { @Override public void run() { s.locate(); } });
+    }
+
+    @SuppressWarnings("MissingPermission")
+    private void locate() {
+        if (Build.VERSION.SDK_INT < 30) { push(true); return; }
+        String prov = Build.VERSION.SDK_INT >= 31 && lm.hasProvider(LocationManager.FUSED_PROVIDER)
+                ? LocationManager.FUSED_PROVIDER : LocationManager.GPS_PROVIDER;
+        final android.os.CancellationSignal cancel = new android.os.CancellationSignal();
+        handler.postDelayed(new Runnable() { @Override public void run() { cancel.cancel(); } }, 20_000);
+        try {
+            lm.getCurrentLocation(prov, cancel, getMainExecutor(), new java.util.function.Consumer<Location>() {
+                @Override public void accept(Location loc) {
+                    if (loc != null) lastLoc = loc;
+                    push(true);
+                }
+            });
+        } catch (Exception e) {
+            push(true);
         }
     }
 
@@ -296,7 +349,7 @@ public class TrackerService extends Service implements LocationListener {
     /** Upload current state. force=true skips the rate limit (battery changes, startup). */
     private void push(boolean force) {
         long now = SystemClock.elapsedRealtime();
-        if (!force && now - lastSendAt < MIN_SEND_GAP_MS) return;
+        if (!force && now - lastSendAt < (isLive() ? 2_500 : MIN_SEND_GAP_MS)) return;
         lastSendAt = now;
         final Location loc = lastLoc;
         final Context ctx = getApplicationContext();
@@ -344,6 +397,8 @@ public class TrackerService extends Service implements LocationListener {
         handler.removeCallbacks(poller);
         if (push != null) push.shutdown();
         alive = false;
+        instance = null;
+        handler.removeCallbacks(liveEnd);
         try { unregisterReceiver(screenRx); } catch (Exception ignored) { }
         try {
             if (netCb != null)

@@ -49,7 +49,8 @@ _WATCHED = (
 COMMAND_SCHEMA = vol.Schema(
     {
         vol.Required("kid"): cv.string,
-        vol.Required("command"): vol.In(["lock", "unlock", "ringer", "volume", "update"]),
+        vol.Required("command"): vol.In(["lock", "unlock", "ringer", "volume", "update", "locate", "live"]),
+        vol.Optional("seconds"): vol.All(vol.Coerce(int), vol.Range(min=0, max=900)),
         vol.Optional("mode"): vol.In(RINGER_MODES),
         vol.Optional("level"): vol.All(vol.Coerce(int), vol.Range(min=0, max=100)),
     }
@@ -264,8 +265,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if dev_id is None:
             raise ServiceValidationError(f"No Kid Tracker phone called '{call.data['kid']}'")
         c = call.data["command"]
-        if c in ("lock", "unlock"):
+        if c in ("lock", "unlock", "locate"):
             cmd = {"cmd": c}
+        elif c == "live":
+            cmd = {"cmd": "live", "seconds": call.data.get("seconds", 300)}
         elif c == "update":
             cmd = build_update_command(hass, runtime["latest"])
             if cmd is None:

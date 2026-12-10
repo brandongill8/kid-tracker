@@ -60,6 +60,10 @@ final class Commands {
                 } else if ("screen_off".equals(type)) {
                     if (canLock(c))
                         ((DevicePolicyManager) c.getSystemService(Context.DEVICE_POLICY_SERVICE)).lockNow();
+                } else if ("locate".equals(type)) {
+                    TrackerService.locateNow(c);
+                } else if ("live".equals(type)) {
+                    TrackerService.setLive(cmd.optInt("seconds", 300));
                 } else if ("update".equals(type)) {
                     Updater.run(c, cmd);
                 } else if ("ringer".equals(type)) {
