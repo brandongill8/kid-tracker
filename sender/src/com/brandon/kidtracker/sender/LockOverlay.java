@@ -23,7 +23,7 @@ import android.widget.TextView;
 
 /**
  * Full-screen "locked by parent" cover drawn over every app. It stays up until a parent
- * unlocks it remotely or types the parent PIN. "Call parent" and "Emergency 911" step the cover
+ * unlocks it remotely or types the parent PIN. "Call parent" steps the cover
  * aside only while a call is going on; every PIN miss and call is reported to Home Assistant.
  */
 final class LockOverlay {
@@ -128,20 +128,6 @@ final class LockOverlay {
             cp.topMargin = dp(c, 36);
             col.addView(call, cp);
         }
-
-        Button sos = new Button(c);
-        sos.setText("Emergency 911");
-        sos.setTextColor(Color.WHITE);
-        sos.setBackgroundColor(Color.rgb(198, 40, 40));
-        sos.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                Sender.event(c, "emergency_pressed", null, false);
-                startCall(c, "911", false);
-            }
-        });
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(dp(c, 220), -2);
-        sp.topMargin = dp(c, p.parentPhone().isEmpty() ? 36 : 12);
-        col.addView(sos, sp);
 
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
