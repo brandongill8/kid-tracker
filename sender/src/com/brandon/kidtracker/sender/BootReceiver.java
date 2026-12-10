@@ -35,6 +35,7 @@ public class BootReceiver extends BroadcastReceiver {
             TrackerService.start(c);
         } catch (Exception e) {
             new Prefs(c).setStatus("Couldn't restart after reboot. Open the app.");
+            new Prefs(c).setServiceError("boot start: " + e);
         }
         TrackerService.scheduleHeartbeat(c);
     }

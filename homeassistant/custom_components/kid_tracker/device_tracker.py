@@ -64,6 +64,8 @@ class KidTracker(KidTrackerEntity, TrackerEntity):
             attrs["push_connected"] = diag.get("push")
             attrs["battery_unrestricted"] = diag.get("battery_exempt")
             attrs["phone_status"] = diag.get("status")
+            if diag.get("error"):
+                attrs["service_error"] = diag.get("error")
         attrs["can_full_lock"] = bool(d.get("overlay_ok")) and bool(d.get("lock_ok"))
         if "app_version_name" in d:
             attrs["app_version"] = d["app_version_name"]

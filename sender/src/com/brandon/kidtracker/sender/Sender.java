@@ -100,6 +100,7 @@ final class Sender {
             diag.put("battery_exempt", ((android.os.PowerManager) c.getSystemService(Context.POWER_SERVICE))
                     .isIgnoringBatteryOptimizations(c.getPackageName()));
             diag.put("status", p.lastStatus());
+            diag.put("error", p.serviceError());
             j.put("diag", diag);
             if (loc != null) {
                 j.put("lat", loc.getLatitude());

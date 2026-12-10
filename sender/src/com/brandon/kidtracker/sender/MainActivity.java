@@ -130,6 +130,11 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         LockOverlay.sync(this);
+        // Opening the app is the one moment Android always allows a full location service:
+        // restart it here if it isn't running (after an update, reboot or crash).
+        if (prefs.enabled() && !TrackerService.alive) {
+            try { TrackerService.start(this); } catch (Exception e) { prefs.setServiceError("open start: " + e); }
+        }
         ui.post(refresher);
         // Coming back from the "Allow all the time" settings page: continue setup.
         if (pendingSetup) { pendingSetup = false; continueSetup(); }

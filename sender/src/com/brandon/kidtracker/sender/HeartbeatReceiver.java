@@ -16,7 +16,10 @@ public class HeartbeatReceiver extends BroadcastReceiver {
                 try {
                     Sender.send(c, TrackerService.bestLastKnown(c));
                     // If Android killed the service, try to bring it back.
-                    try { TrackerService.start(c); } catch (Exception ignored) { }
+                    if (!TrackerService.alive) {
+                        try { TrackerService.start(c); }
+                        catch (Exception e) { p.setServiceError("heartbeat start: " + e); }
+                    }
                 } finally {
                     pr.finish();
                 }

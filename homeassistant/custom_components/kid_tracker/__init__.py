@@ -101,6 +101,7 @@ def _clean(data: dict) -> dict | None:
             "push": bool(diag.get("push")),
             "battery_exempt": bool(diag.get("battery_exempt")),
             "status": str(diag.get("status") or "")[:120],
+            "error": str(diag.get("error") or "")[:150],
         }
     push = data.get("push")
     if isinstance(push, str) and push.startswith(("https://", "http://")) and len(push) < 200:

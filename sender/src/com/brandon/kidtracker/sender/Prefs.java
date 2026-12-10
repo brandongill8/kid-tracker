@@ -39,6 +39,9 @@ final class Prefs {
     boolean selfUpdateBlocked() { return sp.getBoolean("self_update_blocked", false); }
     void setSelfUpdateBlocked(boolean b) { sp.edit().putBoolean("self_update_blocked", b).apply(); }
 
+    String serviceError() { return sp.getString("svc_error", ""); }
+    void setServiceError(String e) { sp.edit().putString("svc_error", e == null ? "" : e.length() > 150 ? e.substring(0, 150) : e).apply(); }
+
     boolean locked() { return sp.getBoolean("locked", false); }
     void setLocked(boolean on) { sp.edit().putBoolean("locked", on).commit(); }
 

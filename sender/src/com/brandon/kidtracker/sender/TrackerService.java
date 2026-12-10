@@ -163,10 +163,11 @@ public class TrackerService extends Service implements LocationListener {
         Prefs p = new Prefs(this);
         if (!p.enabled()) { stopSelf(); return START_NOT_STICKY; }
         try {
-            startForeground(NOTIF_ID, buildNotification());
+            startForegroundTyped();
         } catch (Exception e) {
             // Missing location permission, or Android refused a background start.
             p.setStatus("Couldn't start: " + e.getClass().getSimpleName() + ". Open the app.");
+            p.setServiceError(String.valueOf(e.getMessage()));
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -211,6 +212,24 @@ public class TrackerService extends Service implements LocationListener {
             alive = true;
             scheduleHeartbeat(this);
             push(true);
+        }
+    }
+
+    /**
+     * Android 14+ only lets a location-type service start while the app is on screen. When the
+     * service is restarted in the background (after an update, reboot or heartbeat), fall back
+     * to a "special use" foreground service; background location still works with
+     * "Allow all the time".
+     */
+    private void startForegroundTyped() {
+        Notification n = buildNotification();
+        if (Build.VERSION.SDK_INT < 34) { startForeground(NOTIF_ID, n); return; }
+        try {
+            startForeground(NOTIF_ID, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+                    | android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        } catch (SecurityException e) {
+            new Prefs(this).setServiceError("location type refused, using special use: " + e.getMessage());
+            startForeground(NOTIF_ID, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
         }
     }
 
