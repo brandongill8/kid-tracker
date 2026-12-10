@@ -36,16 +36,31 @@ Each phone then gets:
 | `sensor.<name>_last_seen` | Last check-in time |
 | `select.<name>_ringer` | Ring / vibrate / silent |
 | `number.<name>_ring_volume` | Ring volume 0–100 % |
-| `button.<name>_lock_screen` | Locks the screen |
+| `switch.<name>_phone_lock` | Full phone lock: covers the whole screen until turned off (or the parent PIN is typed on the phone) |
+| `update.<name>_kid_tracker_app` | Installs the newest Kid Tracker app on that phone remotely |
 | `switch.<name>_ring_when_home` | Turns the ringer back on when the phone arrives home (on by default) |
 
-There's also a service, `kid_tracker.command` (`kid`, `command`: lock/ringer/volume, `mode`, `level`), for automations.
+There's also a service, `kid_tracker.command` (`kid`, `command`: lock/unlock/ringer/volume/update, `mode`, `level`), for automations.
+
+### Instant commands
+Each phone keeps a connection open to its own private, random [ntfy.sh](https://ntfy.sh) topic. When a command is queued, Home Assistant posts a bare "check in" ping there and the phone checks in within a second or two. The ping carries no command, so the topic can't be used to control the phone. Without it, phones still check in every minute.
+
+### Full phone lock
+The lock is a full-screen cover drawn over every app (needs *Display over other apps*). It survives reboots and is removed by the switch, the Kids Map Unlock button, or the parent PIN on the phone. *Emergency call* turns the screen off so the phone's own lock screen emergency dialer can be used.
+
+### Publishing an app update
+1. Build a new sender APK with a higher `versionCode`, signed with the same keystore.
+2. Copy it to `/config/www/kid_tracker/` and update `/config/www/kid_tracker/sender.json`:
+   ```json
+   {"version": 4, "version_name": "1.3", "file": "KidTracker-Sender-1.3.apk", "sha256": "<sha256 of the apk>"}
+   ```
+3. Call `kid_tracker.check_app_update` (or wait 5 minutes); each phone's update entity shows the new version → **Install**.
 
 ### 2. Each child's phone (Kid Tracker)
 1. Install `KidTracker-Sender.apk`.
 2. Paste the webhook URL, enter the name, optionally set a parent PIN (needed to stop sharing).
 3. **Start sharing** → allow location **"Allow all the time"**, notifications, and the battery exemption.
-4. **Set up remote lock & sound** → activate the device admin (lock only) and allow Do Not Disturb access.
+4. **Set up remote control** → activate the device admin, allow Do Not Disturb access, *Display over other apps*, and *Install unknown apps*.
 5. Samsung: Settings → Battery → Background usage limits → **Never sleeping apps** → add Kid Tracker.
 
 ### 3. Parent's phone (Kids Map)
