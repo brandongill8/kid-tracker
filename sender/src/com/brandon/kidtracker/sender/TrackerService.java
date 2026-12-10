@@ -136,6 +136,20 @@ public class TrackerService extends Service implements LocationListener {
 
     @Override public IBinder onBind(Intent intent) { return null; }
 
+    /**
+     * Register a listener for broadcasts sent by the system. Android 13+ requires saying the
+     * receiver is exported when any action isn't a core system broadcast (e.g. Samsung's
+     * QUICKBOOT_POWEROFF); a failure here must never take the service down.
+     */
+    private void reg(BroadcastReceiver rx, IntentFilter f) {
+        try {
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(rx, f, Context.RECEIVER_EXPORTED);
+            else registerReceiver(rx, f);
+        } catch (Exception e) {
+            new Prefs(this).setStatus("Listener failed: " + e.getClass().getSimpleName());
+        }
+    }
+
     @Override public void onCreate() {
         super.onCreate();
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
@@ -159,14 +173,24 @@ public class TrackerService extends Service implements LocationListener {
         LockOverlay.sync(this);
         if (!running) {   // heartbeat re-sends start(); only set up once
             running = true;
+            try { setUp(); } catch (Throwable t) {
+                // Never crash-loop: a crash would also clear the parent lock screen.
+                new Prefs(this).setStatus("Setup problem: " + t.getClass().getSimpleName());
+            }
+        }
+        return START_STICKY;
+    }
+
+    private void setUp() {
+        {
             startLocation();
-            registerReceiver(batteryRx, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-            registerReceiver(ringerRx, new IntentFilter(AudioManager.RINGER_MODE_CHANGED_ACTION));
+            reg(batteryRx, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            reg(ringerRx, new IntentFilter(AudioManager.RINGER_MODE_CHANGED_ACTION));
             IntentFilter off = new IntentFilter(Intent.ACTION_SHUTDOWN);
             off.addAction("android.intent.action.QUICKBOOT_POWEROFF");
             off.addAction(Intent.ACTION_REBOOT);
-            registerReceiver(shutdownRx, off);
-            registerReceiver(airplaneRx, new IntentFilter(Intent.ACTION_AIRPLANE_MODE_CHANGED));
+            reg(shutdownRx, off);
+            reg(airplaneRx, new IntentFilter(Intent.ACTION_AIRPLANE_MODE_CHANGED));
             handler.postDelayed(poller, POLL_MS);
             push = new PushListener(this);
             Thread t = new Thread(push, "push");
@@ -174,7 +198,7 @@ public class TrackerService extends Service implements LocationListener {
             t.start();
             IntentFilter scr = new IntentFilter(Intent.ACTION_SCREEN_ON);
             scr.addAction(Intent.ACTION_USER_PRESENT);
-            registerReceiver(screenRx, scr);
+            reg(screenRx, scr);
             try {
                 android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
                 netCb = new android.net.ConnectivityManager.NetworkCallback() {
@@ -188,7 +212,6 @@ public class TrackerService extends Service implements LocationListener {
             scheduleHeartbeat(this);
             push(true);
         }
-        return START_STICKY;
     }
 
     private Notification buildNotification() {
