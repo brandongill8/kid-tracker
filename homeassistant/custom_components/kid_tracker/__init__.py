@@ -94,6 +94,14 @@ def _clean(data: dict) -> dict | None:
         pass
     if data.get("app_version_name") is not None:
         out["app_version_name"] = str(data["app_version_name"])[:20]
+    diag = data.get("diag")
+    if isinstance(diag, dict):
+        out["diag"] = {
+            "service": bool(diag.get("service")),
+            "push": bool(diag.get("push")),
+            "battery_exempt": bool(diag.get("battery_exempt")),
+            "status": str(diag.get("status") or "")[:120],
+        }
     push = data.get("push")
     if isinstance(push, str) and push.startswith(("https://", "http://")) and len(push) < 200:
         out["push"] = push

@@ -58,6 +58,12 @@ class KidTracker(KidTrackerEntity, TrackerEntity):
         attrs["can_set_sound"] = d.get("sound_ok", False)
         attrs["commands_waiting"] = len(d.get("pending", []))
         attrs["locked"] = d.get("locked", False)
+        diag = d.get("diag") or {}
+        if diag:
+            attrs["service_running"] = diag.get("service")
+            attrs["push_connected"] = diag.get("push")
+            attrs["battery_unrestricted"] = diag.get("battery_exempt")
+            attrs["phone_status"] = diag.get("status")
         attrs["can_full_lock"] = bool(d.get("overlay_ok")) and bool(d.get("lock_ok"))
         if "app_version_name" in d:
             attrs["app_version"] = d["app_version_name"]

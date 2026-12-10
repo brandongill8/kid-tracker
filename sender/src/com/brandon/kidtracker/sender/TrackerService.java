@@ -45,13 +45,29 @@ public class TrackerService extends Service implements LocationListener {
     private int lastSentBatt = -100;
     private boolean lastSentCharging;
     private boolean running;
+    /** True while the service is set up and running (reported to Home Assistant). */
+    static volatile boolean alive;
+    private long lastScreenPoll;
+    private android.net.ConnectivityManager.NetworkCallback netCb;
+
+    // Screen turned on / phone unlocked: check in right away so a parent's unlock lands at once.
+    private final BroadcastReceiver screenRx = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            if (push != null) push.kick(false);
+            long now = SystemClock.elapsedRealtime();
+            if (now - lastScreenPoll > 5_000) { lastScreenPoll = now; poll(); }
+        }
+    };
     private PushListener push;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable poller = new Runnable() {
         @Override public void run() {
             LockOverlay.sync(TrackerService.this);
-            if (SystemClock.elapsedRealtime() - lastSendAt >= POLL_MS - 5_000) poll();
-            handler.postDelayed(this, POLL_MS);
+            // While locked, check in every 15 s so an unlock never waits long.
+            long every = new Prefs(TrackerService.this).locked() ? 15_000 : POLL_MS;
+            if (SystemClock.elapsedRealtime() - lastSendAt >= every - 2_000) poll();
+            if (push != null) push.kick(false);
+            handler.postDelayed(this, every);
         }
     };
 
@@ -156,6 +172,19 @@ public class TrackerService extends Service implements LocationListener {
             Thread t = new Thread(push, "push");
             t.setDaemon(true);
             t.start();
+            IntentFilter scr = new IntentFilter(Intent.ACTION_SCREEN_ON);
+            scr.addAction(Intent.ACTION_USER_PRESENT);
+            registerReceiver(screenRx, scr);
+            try {
+                android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+                netCb = new android.net.ConnectivityManager.NetworkCallback() {
+                    @Override public void onAvailable(android.net.Network n) {
+                        if (push != null) push.kick(true);   // new network: old socket is dead
+                    }
+                };
+                cm.registerDefaultNetworkCallback(netCb);
+            } catch (Exception ignored) { }
+            alive = true;
             scheduleHeartbeat(this);
             push(true);
         }
@@ -272,6 +301,12 @@ public class TrackerService extends Service implements LocationListener {
         try { unregisterReceiver(airplaneRx); } catch (Exception ignored) { }
         handler.removeCallbacks(poller);
         if (push != null) push.shutdown();
+        alive = false;
+        try { unregisterReceiver(screenRx); } catch (Exception ignored) { }
+        try {
+            if (netCb != null)
+                ((android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(netCb);
+        } catch (Exception ignored) { }
         net.shutdown();
         super.onDestroy();
     }

@@ -94,6 +94,13 @@ final class Sender {
             j.put("app_version", Updater.installedVersion(c));
             j.put("app_version_name", Updater.installedVersionName(c));
             j.put("push", p.pushUrl());
+            JSONObject diag = new JSONObject();
+            diag.put("service", TrackerService.alive);
+            diag.put("push", PushListener.healthy());
+            diag.put("battery_exempt", ((android.os.PowerManager) c.getSystemService(Context.POWER_SERVICE))
+                    .isIgnoringBatteryOptimizations(c.getPackageName()));
+            diag.put("status", p.lastStatus());
+            j.put("diag", diag);
             if (loc != null) {
                 j.put("lat", loc.getLatitude());
                 j.put("lon", loc.getLongitude());
