@@ -33,6 +33,9 @@ final class Prefs {
                 .putString("pin", pin.trim()).apply();
     }
 
+    String parentPhone() { return sp.getString("parent_phone", ""); }
+    void setParentPhone(String n) { sp.edit().putString("parent_phone", n.trim()).apply(); }
+
     boolean locked() { return sp.getBoolean("locked", false); }
     void setLocked(boolean on) { sp.edit().putBoolean("locked", on).commit(); }
 

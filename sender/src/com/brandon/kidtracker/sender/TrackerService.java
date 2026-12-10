@@ -55,6 +55,38 @@ public class TrackerService extends Service implements LocationListener {
         }
     };
 
+    // Tell the parent when the phone is about to power off or restart.
+    private final BroadcastReceiver shutdownRx = new BroadcastReceiver() {
+        @Override public void onReceive(final Context c, Intent i) {
+            final PendingResult pr = goAsync();
+            new Thread(new Runnable() {
+                @Override public void run() {
+                    try { Sender.event(c, "phone_shutdown", null, true); } finally { pr.finish(); }
+                }
+            }).start();
+        }
+    };
+
+    // Airplane mode cuts tracking; report it going on, and how long it was on once it's off.
+    private long airplaneOnAt;
+    private final BroadcastReceiver airplaneRx = new BroadcastReceiver() {
+        @Override public void onReceive(final Context c, Intent i) {
+            boolean on = i.getBooleanExtra("state", false);
+            if (on) {
+                airplaneOnAt = SystemClock.elapsedRealtime();
+                Sender.event(c, "airplane_on", null, false);
+            } else {
+                final long mins = airplaneOnAt == 0 ? -1 : (SystemClock.elapsedRealtime() - airplaneOnAt) / 60_000;
+                airplaneOnAt = 0;
+                handler.postDelayed(new Runnable() {   // give Wi-Fi/data time to reconnect
+                    @Override public void run() {
+                        Sender.event(c, "airplane_off", mins >= 0 ? "was on " + mins + " min" : null, false);
+                    }
+                }, 20_000);
+            }
+        }
+    };
+
     // When the ringer changes (by hand or by a command), let Home Assistant know.
     private final BroadcastReceiver ringerRx = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) { poll(); }
@@ -114,6 +146,11 @@ public class TrackerService extends Service implements LocationListener {
             startLocation();
             registerReceiver(batteryRx, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
             registerReceiver(ringerRx, new IntentFilter(AudioManager.RINGER_MODE_CHANGED_ACTION));
+            IntentFilter off = new IntentFilter(Intent.ACTION_SHUTDOWN);
+            off.addAction("android.intent.action.QUICKBOOT_POWEROFF");
+            off.addAction(Intent.ACTION_REBOOT);
+            registerReceiver(shutdownRx, off);
+            registerReceiver(airplaneRx, new IntentFilter(Intent.ACTION_AIRPLANE_MODE_CHANGED));
             handler.postDelayed(poller, POLL_MS);
             push = new PushListener(this);
             Thread t = new Thread(push, "push");
@@ -231,6 +268,8 @@ public class TrackerService extends Service implements LocationListener {
         try { lm.removeUpdates(this); } catch (Exception ignored) { }
         try { unregisterReceiver(batteryRx); } catch (Exception ignored) { }
         try { unregisterReceiver(ringerRx); } catch (Exception ignored) { }
+        try { unregisterReceiver(shutdownRx); } catch (Exception ignored) { }
+        try { unregisterReceiver(airplaneRx); } catch (Exception ignored) { }
         handler.removeCallbacks(poller);
         if (push != null) push.shutdown();
         net.shutdown();

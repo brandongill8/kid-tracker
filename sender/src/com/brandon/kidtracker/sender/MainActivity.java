@@ -28,10 +28,10 @@ import android.widget.Toast;
 
 /** One screen: webhook URL, child's name, optional parent PIN, Start/Stop. */
 public class MainActivity extends Activity {
-    private static final int REQ_FG = 1, REQ_BG = 2, REQ_NOTIF = 3;
+    private static final int REQ_FG = 1, REQ_BG = 2, REQ_NOTIF = 3, REQ_CALL = 4;
 
     private Prefs prefs;
-    private EditText urlIn, nameIn, pinIn;
+    private EditText urlIn, nameIn, pinIn, phoneIn;
     private Button startBtn, testBtn;
     private TextView status;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -65,6 +65,8 @@ public class MainActivity extends Activity {
         urlIn.setText(prefs.url());
         nameIn.setText(prefs.name());
         pinIn.setText(prefs.pin());
+        phoneIn = field(col, "Parent phone number for \"Call parent\" (optional)", InputType.TYPE_CLASS_PHONE);
+        phoneIn.setText(prefs.parentPhone());
 
         startBtn = new Button(this);
         startBtn.setOnClickListener(new View.OnClickListener() {
@@ -83,7 +85,7 @@ public class MainActivity extends Activity {
         remoteBtn.setText("Set up remote control");
         remoteBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                askedAdmin = false; askedDnd = false; askedOverlay = false; askedInstall = false;
+                askedAdmin = false; askedDnd = false; askedOverlay = false; askedInstall = false; askedCall = false;
                 if (Commands.canLock(MainActivity.this) && Commands.canSetSound(MainActivity.this)
                         && LockOverlay.canShow(MainActivity.this) && Updater.canInstall(MainActivity.this)) {
                     toast("Everything for remote control is already allowed.");
@@ -145,6 +147,7 @@ public class MainActivity extends Activity {
         urlIn.setEnabled(!on);
         nameIn.setEnabled(!on);
         pinIn.setEnabled(!on);
+        phoneIn.setEnabled(!on);
         if (locked) pinIn.setText("••••");
         String perms = "";
         if (!hasFine()) perms += "\n⚠ Location permission needed";
@@ -172,7 +175,10 @@ public class MainActivity extends Activity {
                     .setPositiveButton("Stop", new DialogInterface.OnClickListener() {
                         @Override public void onClick(DialogInterface d, int w) {
                             if (pin.getText().toString().equals(prefs.pin())) stopSharing();
-                            else toast("Wrong PIN");
+                            else {
+                                Sender.event(MainActivity.this, "wrong_pin", "Stop sharing button", false);
+                                toast("Wrong PIN");
+                            }
                         }
                     }).setNegativeButton("Cancel", null).show();
             return;
@@ -184,6 +190,7 @@ public class MainActivity extends Activity {
         }
         if (nameIn.getText().toString().trim().isEmpty()) { toast("Enter a name."); return; }
         prefs.save(url, nameIn.getText().toString(), pinIn.getText().toString());
+        prefs.setParentPhone(phoneIn.getText().toString());
         continueSetup();
     }
 
@@ -257,6 +264,12 @@ public class MainActivity extends Activity {
                     new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
             return;
         }
+        if (!prefs.parentPhone().isEmpty() && !askedCall
+                && checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+            askedCall = true;
+            requestPermissions(new String[]{Manifest.permission.CALL_PHONE}, REQ_CALL);
+            return;
+        }
         if (!Updater.canInstall(this) && !askedInstall) {
             askedInstall = true;
             explainThenOpen("Allow app updates",
@@ -271,7 +284,7 @@ public class MainActivity extends Activity {
         refresh();
     }
 
-    private boolean askedNotif, askedBattery, askedAdmin, askedDnd, askedOverlay, askedInstall, setupRemoteOnly;
+    private boolean askedNotif, askedBattery, askedAdmin, askedDnd, askedOverlay, askedInstall, askedCall, setupRemoteOnly;
 
     /** Explain a settings toggle, open its screen, and continue setup when the user comes back. */
     private void explainThenOpen(String title, String msg, final Intent target) {

@@ -37,6 +37,7 @@ Each phone then gets:
 | `select.<name>_ringer` | Ring / vibrate / silent |
 | `number.<name>_ring_volume` | Ring volume 0–100 % |
 | `switch.<name>_phone_lock` | Full phone lock: covers the whole screen until turned off (or the parent PIN is typed on the phone) |
+| `event.<name>_phone_alert` | Fires on wrong PIN, PIN unlock, power off, restart, airplane mode on/off, Call parent and Emergency 911 from the lock screen (also sent as the `kid_tracker_event` bus event) |
 | `update.<name>_kid_tracker_app` | Installs the newest Kid Tracker app on that phone remotely |
 | `switch.<name>_ring_when_home` | Turns the ringer back on when the phone arrives home (on by default) |
 

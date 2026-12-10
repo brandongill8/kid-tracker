@@ -29,6 +29,8 @@ from .const import (
     LATEST_FILE,
     PLATFORMS,
     RINGER_MODES,
+    EVENT_TYPES,
+    SIGNAL_EVENT,
     SIGNAL_LATEST,
     SIGNAL_NEW_DEVICE,
     SIGNAL_UPDATE,
@@ -218,6 +220,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 merged["pending"].append({"cmd": "ringer", "mode": "normal"})
                 _LOGGER.info("%s arrived home: turning ringer back on", merged.get("name"))
             merged["at_home"] = at_home
+
+        ev = data.get("event")
+        if ev in EVENT_TYPES:
+            detail = str(data.get("detail") or "")[:100]
+            hass.bus.async_fire(
+                f"{DOMAIN}_event",
+                {"kid": merged.get("name"), "kid_id": dev_id, "type": ev, "detail": detail},
+            )
+            async_dispatcher_send(hass, SIGNAL_EVENT.format(entry.entry_id, dev_id), ev, detail)
 
         commands = merged.pop("pending", [])
         devices[dev_id] = merged

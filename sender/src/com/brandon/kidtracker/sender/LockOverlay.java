@@ -7,6 +7,10 @@ import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.content.Intent;
+import android.media.AudioManager;
+import android.net.Uri;
 import android.provider.Settings;
 import android.text.InputType;
 import android.view.Gravity;
@@ -19,11 +23,13 @@ import android.widget.TextView;
 
 /**
  * Full-screen "locked by parent" cover drawn over every app. It stays up until a parent
- * unlocks it remotely or types the parent PIN. Emergency calls stay available: the
- * Emergency button turns the screen off, and the phone's own lock screen has Emergency call.
+ * unlocks it remotely or types the parent PIN. "Call parent" and "Emergency 911" step the cover
+ * aside only while a call is going on; every PIN miss and call is reported to Home Assistant.
  */
 final class LockOverlay {
     private static View view;
+    private static long suspendUntil;      // cover stepped aside for a call until this time
+    private static int wrongPins;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     private LockOverlay() {}
@@ -39,7 +45,8 @@ final class LockOverlay {
         final Context c = ctx.getApplicationContext();
         MAIN.post(new Runnable() {
             @Override public void run() {
-                if (new Prefs(c).locked()) showNow(c); else hideNow(c);
+                if (!new Prefs(c).locked()) { suspendUntil = 0; hideNow(c); }
+                else if (SystemClock.elapsedRealtime() >= suspendUntil) showNow(c);
             }
         });
     }
@@ -92,10 +99,14 @@ final class LockOverlay {
             unlock.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     if (pin.getText().toString().equals(p.pin())) {
+                        wrongPins = 0;
+                        Sender.event(c, "pin_unlock", null, false);
                         p.setLocked(false);
                         hideNow(c);
                         TrackerService.pokeNow(c);   // tell Home Assistant it's unlocked
                     } else {
+                        wrongPins++;
+                        Sender.event(c, "wrong_pin", "lock screen, attempt " + wrongPins, false);
                         pin.setText("");
                         pin.setHint("Wrong PIN");
                     }
@@ -104,28 +115,33 @@ final class LockOverlay {
             col.addView(unlock, new LinearLayout.LayoutParams(dp(c, 220), -2));
         }
 
+        if (!p.parentPhone().isEmpty()) {
+            Button call = new Button(c);
+            call.setText("📞 Call parent");
+            call.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    Sender.event(c, "called_parent", null, false);
+                    startCall(c, p.parentPhone(), true);
+                }
+            });
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(c, 220), -2);
+            cp.topMargin = dp(c, 36);
+            col.addView(call, cp);
+        }
+
         Button sos = new Button(c);
-        sos.setText("Emergency call");
+        sos.setText("Emergency 911");
         sos.setTextColor(Color.WHITE);
         sos.setBackgroundColor(Color.rgb(198, 40, 40));
         sos.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                // Turn the screen off; the phone's lock screen has "Emergency call".
-                DevicePolicyManager dpm = (DevicePolicyManager) c.getSystemService(Context.DEVICE_POLICY_SERVICE);
-                if (dpm.isAdminActive(AdminReceiver.component(c))) dpm.lockNow();
+                Sender.event(c, "emergency_pressed", null, false);
+                startCall(c, "911", false);
             }
         });
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(dp(c, 220), -2);
-        sp.topMargin = dp(c, 36);
+        sp.topMargin = dp(c, p.parentPhone().isEmpty() ? 36 : 12);
         col.addView(sos, sp);
-
-        TextView hint = new TextView(c);
-        hint.setText("Press Emergency call, then use \"Emergency call\" on the lock screen.");
-        hint.setTextColor(Color.rgb(140, 150, 165));
-        hint.setTextSize(12);
-        hint.setGravity(Gravity.CENTER);
-        hint.setPadding(0, dp(c, 8), 0, 0);
-        col.addView(hint);
 
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -142,6 +158,34 @@ final class LockOverlay {
         } catch (Exception e) {
             p.setStatus("Couldn't show the lock screen: " + e.getClass().getSimpleName());
         }
+    }
+
+    /**
+     * Step the cover aside, start the call, and bring the cover back once the call ends
+     * (or after 45 s if no call starts).
+     */
+    private static void startCall(final Context c, String number, boolean direct) {
+        suspendUntil = SystemClock.elapsedRealtime() + 45_000;
+        hideNow(c);
+        boolean canCall = direct && c.checkSelfPermission(android.Manifest.permission.CALL_PHONE)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        Intent i = new Intent(canCall ? Intent.ACTION_CALL : Intent.ACTION_DIAL, Uri.parse("tel:" + number));
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { c.startActivity(i); } catch (Exception ignored) { }
+        MAIN.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (!new Prefs(c).locked()) { suspendUntil = 0; return; }
+                AudioManager am = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
+                int mode = am.getMode();
+                long now = SystemClock.elapsedRealtime();
+                if (mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION
+                        || mode == AudioManager.MODE_RINGTONE) {
+                    suspendUntil = Math.max(suspendUntil, now + 6_000);   // still on the call
+                }
+                if (now >= suspendUntil) { suspendUntil = 0; showNow(c); }
+                else MAIN.postDelayed(this, 3_000);
+            }
+        }, 3_000);
     }
 
     private static void hideNow(Context c) {

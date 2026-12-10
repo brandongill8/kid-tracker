@@ -43,10 +43,28 @@ final class Sender {
      * (no location) used to pick up remote commands quickly.
      */
     static boolean send(Context c, Location loc, boolean poll) {
-        return send(c, loc, poll, true);
+        return send(c, loc, poll, true, null, null, 15000);
     }
 
-    private static boolean send(Context c, Location loc, boolean poll, boolean allowFollowUp) {
+    /**
+     * Report something the parent should hear about right away (wrong PIN, phone shutting down...).
+     * Runs on its own thread; blocking=true waits (used when the phone is about to power off).
+     */
+    static void event(Context c, final String type, final String detail, boolean blocking) {
+        final Context ctx = c.getApplicationContext();
+        if (blocking) {
+            send(ctx, TrackerService.bestLastKnown(ctx), true, false, type, detail, 4000);
+            return;
+        }
+        new Thread(new Runnable() {
+            @Override public void run() {
+                send(ctx, TrackerService.bestLastKnown(ctx), true, false, type, detail, 15000);
+            }
+        }).start();
+    }
+
+    private static boolean send(Context c, Location loc, boolean poll, boolean allowFollowUp,
+                                String event, String detail, int timeoutMs) {
         Prefs p = new Prefs(c);
         String url = p.url();
         if (url.isEmpty()) {
@@ -62,6 +80,10 @@ final class Sender {
             if (batt >= 0) j.put("batt", batt);
             j.put("charging", charging(c));
             if (poll) j.put("action", "poll");
+            if (event != null) {
+                j.put("event", event);
+                if (detail != null) j.put("detail", detail);
+            }
             j.put("ringer", Commands.ringerName(c));
             j.put("vol", Commands.ringVolumePercent(c));
             j.put("lock_ok", Commands.canLock(c));
@@ -83,8 +105,8 @@ final class Sender {
             byte[] body = j.toString().getBytes("UTF-8");
 
             conn = (HttpURLConnection) new URL(url).openConnection();
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(15000);
+            conn.setConnectTimeout(timeoutMs);
+            conn.setReadTimeout(timeoutMs);
             conn.setRequestMethod("POST");
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json");
@@ -109,7 +131,7 @@ final class Sender {
                 if (Commands.apply(c, cmds) && allowFollowUp) {
                     // Tell Home Assistant the new ringer/volume right away.
                     try { Thread.sleep(800); } catch (InterruptedException ignored) { }
-                    send(c, null, true, false);
+                    send(c, null, true, false, null, null, 15000);
                 }
                 if (poll) return true;
                 p.setStatus("Last sent " + time + (loc == null ? " (battery only)" : "") + ", battery " + batt + "%");
