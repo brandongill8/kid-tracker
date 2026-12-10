@@ -56,6 +56,12 @@
         <receiver android:name=".HeartbeatReceiver" android:exported="false" />
         <receiver android:name=".InstallReceiver" android:exported="false" />
 
+        <provider
+            android:name=".ApkProvider"
+            android:authorities="com.brandon.kidtracker.sender.apk"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
         <receiver
             android:name=".AdminReceiver"
             android:exported="true"

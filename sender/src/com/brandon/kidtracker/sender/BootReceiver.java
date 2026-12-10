@@ -9,6 +9,10 @@ public class BootReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context c, Intent intent) {
         if (!new Prefs(c).enabled()) return;
         String a = intent.getAction();
+        if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(a)) {
+            ((android.app.NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE)).cancel(2);
+            Updater.apkFile(c).delete();
+        }
         if (Intent.ACTION_BOOT_COMPLETED.equals(a)) {
             // Wait for the network to come up, then tell the parent the phone restarted.
             final Context ctx = c.getApplicationContext();

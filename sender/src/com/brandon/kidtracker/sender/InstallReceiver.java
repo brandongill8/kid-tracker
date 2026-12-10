@@ -32,7 +32,12 @@ public class InstallReceiver extends BroadcastReceiver {
                     .build());
             p.setStatus("Update needs a tap to install.");
         } else if (status != PackageInstaller.STATUS_SUCCESS) {
-            p.setStatus("Update failed: " + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
+            String msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+            // This phone won't let the app update itself silently: use the installer screen
+            // now and from now on.
+            p.setSelfUpdateBlocked(true);
+            p.setStatus("Silent update not allowed (" + msg + ")");
+            Updater.promptInstall(c);
         }
     }
 }

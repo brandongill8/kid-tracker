@@ -36,6 +36,9 @@ final class Prefs {
     String parentPhone() { return sp.getString("parent_phone", ""); }
     void setParentPhone(String n) { sp.edit().putString("parent_phone", n.trim()).apply(); }
 
+    boolean selfUpdateBlocked() { return sp.getBoolean("self_update_blocked", false); }
+    void setSelfUpdateBlocked(boolean b) { sp.edit().putBoolean("self_update_blocked", b).apply(); }
+
     boolean locked() { return sp.getBoolean("locked", false); }
     void setLocked(boolean on) { sp.edit().putBoolean("locked", on).commit(); }
 
