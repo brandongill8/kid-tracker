@@ -40,7 +40,7 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
-GOOD_FIX_M = 50          # a fix this accurate (metres) counts as a real GPS fix
+GOOD_FIX_M = 30          # a fix this accurate (metres) counts as a real GPS fix (indoor GPS is ~7-20 m)
 GOOD_FIX_HOLD_S = 900    # rough fixes can't override a good fix younger than this
 
 # Fields where a change on a background check-in is worth writing a new state.
