@@ -21,6 +21,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 from homeassistant.helpers.storage import Store
+from homeassistant.util.location import distance
 
 from .const import (
     CONF_CLOUDHOOK_URL,
@@ -42,6 +43,7 @@ _LOGGER = logging.getLogger(__name__)
 
 GOOD_FIX_M = 30          # a fix this accurate (metres) counts as a real GPS fix (indoor GPS is ~7-20 m)
 GOOD_FIX_HOLD_S = 900    # rough fixes can't override a good fix younger than this
+JUMP_M = 75              # a fix this much farther than both accuracies needs a second fix to agree
 
 # Fields where a change on a background check-in is worth writing a new state.
 _WATCHED = (
@@ -234,6 +236,32 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 for k in ("lat", "lon", "acc", "speed", "alt", "ts"):
                     payload.pop(k, None)
                 payload["rough_fixes_ignored"] = prev.get("rough_fixes_ignored", 0) + 1
+
+        # A single fix that suddenly lands far from the last position is held back until the
+        # next fix agrees with it. Phones occasionally report a bogus spot (even claiming good
+        # accuracy) between real fixes; a real trip produces fixes that agree with each other.
+        if "lat" in payload and prev.get("lat") is not None:
+            acc = payload.get("acc") or 0
+            jump = distance(prev["lat"], prev["lon"], payload["lat"], payload["lon"]) or 0
+            if jump > JUMP_M + acc + (prev.get("acc") or 0):
+                pend = prev.get("pending_fix")
+                agrees = (
+                    pend is not None
+                    and now_ts - pend["t"] < 300
+                    and (distance(pend["lat"], pend["lon"], payload["lat"], payload["lon"]) or 0)
+                    <= JUMP_M + acc + pend["acc"]
+                )
+                if agrees:
+                    payload["pending_fix"] = None
+                else:
+                    payload["pending_fix"] = {
+                        "lat": payload["lat"], "lon": payload["lon"], "acc": acc, "t": now_ts,
+                    }
+                    for k in ("lat", "lon", "acc", "speed", "alt", "ts", "good_fix_at"):
+                        payload.pop(k, None)
+                    payload["jumps_ignored"] = prev.get("jumps_ignored", 0) + 1
+            else:
+                payload["pending_fix"] = None
         merged = {**prev, **payload}  # battery-only updates keep the last location
         merged["received"] = time.time()
 

@@ -71,6 +71,8 @@ class KidTracker(KidTrackerEntity, TrackerEntity):
             attrs["app_version"] = d["app_version_name"]
         latest = self.hass.data[DOMAIN][self._entry_id].get("latest", {}) if self.hass else {}
         attrs["update_available"] = bool(latest) and int(latest.get("version", 0)) > int(d.get("app_version", 0) or 0)
+        if d.get("jumps_ignored"):
+            attrs["jumps_ignored"] = d["jumps_ignored"]
         if d.get("rough_fixes_ignored"):
             attrs["rough_fixes_ignored"] = d["rough_fixes_ignored"]
         if "speed" in d:
