@@ -40,6 +40,9 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+GOOD_FIX_M = 50          # a fix this accurate (metres) counts as a real GPS fix
+GOOD_FIX_HOLD_S = 900    # rough fixes can't override a good fix younger than this
+
 # Fields where a change on a background check-in is worth writing a new state.
 _WATCHED = (
     "batt", "charging", "ringer", "vol", "lock_ok", "sound_ok",
@@ -214,6 +217,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         dev_id = payload["id"]
         is_new = dev_id not in devices
         prev = devices.get(dev_id, {})
+
+        # Indoors a phone sometimes reports a rough Wi-Fi/cell location (60-100 m+ off) between
+        # good GPS fixes. Don't let one of those override a good fix from the last 15 minutes,
+        # or the phone "leaves" and "comes back" while it's lying on a bed.
+        now_ts = time.time()
+        if "lat" in payload:
+            acc = payload.get("acc") or 0
+            if acc <= GOOD_FIX_M:
+                payload["good_fix_at"] = now_ts
+            elif (
+                prev.get("lat") is not None
+                and (prev.get("acc") or 0) <= GOOD_FIX_M
+                and now_ts - prev.get("good_fix_at", 0) < GOOD_FIX_HOLD_S
+            ):
+                for k in ("lat", "lon", "acc", "speed", "alt", "ts"):
+                    payload.pop(k, None)
+                payload["rough_fixes_ignored"] = prev.get("rough_fixes_ignored", 0) + 1
         merged = {**prev, **payload}  # battery-only updates keep the last location
         merged["received"] = time.time()
 
